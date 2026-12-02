@@ -216,3 +216,6 @@ __marimo__/
 
 # Merit Desk local run (merit_desk/run_local.py)
 .merit_desk_data/
+
+# ORE Desk local store
+.ore_desk_data/

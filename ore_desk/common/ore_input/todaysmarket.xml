@@ -1,0 +1,25 @@
+<TodaysMarket>
+  <Configuration id="default">
+    <DiscountingCurvesId>default</DiscountingCurvesId>
+    <IndexForwardingCurvesId>default</IndexForwardingCurvesId>
+    <CommodityCurvesId>default</CommodityCurvesId>
+    <CommodityVolatilitiesId>default</CommodityVolatilitiesId>
+  </Configuration>
+  <DiscountingCurves id="default">
+    <DiscountingCurve currency="USD">Yield/USD/USD-FedFunds</DiscountingCurve>
+  </DiscountingCurves>
+  <IndexForwardingCurves id="default">
+    <Index name="USD-FedFunds">Yield/USD/USD-FedFunds</Index>
+    <Index name="USD-SOFR">Yield/USD/USD-SOFR</Index>
+  </IndexForwardingCurves>
+  <CommodityCurves id="default">
+    <CommodityCurve name="ICE:B">Commodity/USD/ICE:B</CommodityCurve>
+    <CommodityCurve name="NYMEX:CL">Commodity/USD/NYMEX:CL</CommodityCurve>
+    <CommodityCurve name="NYMEX:NG">Commodity/USD/NYMEX:NG</CommodityCurve>
+  </CommodityCurves>
+  <CommodityVolatilities id="default">
+    <CommodityVolatility name="ICE:B">CommodityVolatility/USD/ICE:B</CommodityVolatility>
+    <CommodityVolatility name="NYMEX:CL">CommodityVolatility/USD/NYMEX:CL</CommodityVolatility>
+    <CommodityVolatility name="NYMEX:NG">CommodityVolatility/USD/NYMEX:NG</CommodityVolatility>
+  </CommodityVolatilities>
+</TodaysMarket>
