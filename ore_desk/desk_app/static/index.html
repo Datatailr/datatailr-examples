@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<base href="{{base}}">
+<title>ORE Desk</title>
+<link rel="stylesheet" href="static/style.css">
+<script defer src="static/vendor/chart.umd.js"></script>
+<script defer src="static/app.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 20 16" aria-hidden="true"><path d="M1 15 6 6l4 5 4-9 5 13Z"/></svg>
+    ORE Desk
+  </div>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-page="pricer">Pricer</button>
+    <button class="tab" data-page="market">Market</button>
+    <button class="tab" data-page="book">Book</button>
+    <button class="tab" data-page="risk">Risk</button>
+  </nav>
+  <div class="banner" title="The prices on this page are not live.">{{banner}}</div>
+  <div class="who" id="who"></div>
+</header>
+
+<main>
+
+<!-- ---- Pricer -->
+<section class="page" id="page-pricer">
+  <div class="grid pricer">
+    <div class="panel">
+      <div class="label">Trade ticket</div>
+      <form id="ticket" autocomplete="off">
+        <label>Product
+          <select name="product">
+            <option value="option">European option</option>
+            <option value="strip">Option strip</option>
+            <option value="apo">Average price option</option>
+            <option value="swap">Swap</option>
+            <option value="swaption">Swaption</option>
+          </select>
+        </label>
+        <label>Commodity
+          <select name="commodity">
+            <option value="NYMEX:NG">Henry Hub natural gas</option>
+            <option value="NYMEX:CL">WTI crude oil</option>
+            <option value="ICE:B">Brent crude oil</option>
+          </select>
+        </label>
+        <label data-for="option strip apo">Option type
+          <select name="option_type"><option value="call">Call</option><option value="put">Put</option></select>
+        </label>
+        <label data-for="option strip apo swaption">Position
+          <select name="position"><option value="long">Long</option><option value="short">Short</option></select>
+        </label>
+        <label data-for="swap swaption">Fixed leg
+          <select name="pay_fixed"><option value="true">Pay fixed</option><option value="false">Receive fixed</option></select>
+        </label>
+        <label data-for="option strip apo">Strike <span class="unit" data-unit="price"></span>
+          <input name="strike" type="number" step="any" min="0">
+        </label>
+        <label data-for="swap swaption">Fixed price <span class="unit" data-unit="price"></span>
+          <input name="fixed_price" type="number" step="any" min="0">
+        </label>
+        <label data-for="option">Expiry <input name="expiry" type="date"></label>
+        <label data-for="swaption">Exercise date <input name="exercise" type="date"></label>
+        <label data-for="apo">Averaging start <input name="start" type="date"></label>
+        <label data-for="apo">Averaging end <input name="end" type="date"></label>
+        <label data-for="strip swap swaption">First contract month <input name="first_month" type="month"></label>
+        <label data-for="strip swap swaption">Last contract month <input name="last_month" type="month"></label>
+        <label>Quantity <span class="unit" data-unit="quantity"></span>
+          <input name="quantity" type="number" step="any" min="0">
+        </label>
+      </form>
+
+      <div class="label gap">What if</div>
+      <label class="slider">Forward shift <b id="fwd-value">0%</b>
+        <input id="fwd-shift" type="range" min="-50" max="50" step="1" value="0">
+      </label>
+      <label class="slider">Volatility shift <b id="vol-value">0 pts</b>
+        <input id="vol-shift" type="range" min="-15" max="30" step="1" value="0">
+      </label>
+      <div class="buttons">
+        <button id="reset-bumps" class="ghost" type="button">Reset</button>
+        <button id="add-to-book" type="button">Add to book</button>
+      </div>
+      <div class="caption" id="ticket-note"></div>
+      <div class="error" id="ticket-error"></div>
+    </div>
+
+    <div class="stack">
+      <div class="tiles">
+        <div class="tile"><div class="label">Price</div><div class="big" id="t-price">–</div><div class="caption" id="t-price-note">USD</div></div>
+        <div class="tile"><div class="label">Delta</div><div class="big" id="t-delta">–</div><div class="caption" id="t-delta-note"></div></div>
+        <div class="tile"><div class="label">Gamma</div><div class="big" id="t-gamma">–</div><div class="caption" id="t-gamma-note"></div></div>
+        <div class="tile"><div class="label">Vega</div><div class="big" id="t-vega">–</div><div class="caption">USD for 1 volatility point</div></div>
+      </div>
+      <div class="panel">
+        <div class="label">Price profile <span class="caption">price against a shift of the forward curve</span></div>
+        <div class="chart-box"><canvas id="ladder-chart"></canvas></div>
+      </div>
+      <div class="panel">
+        <div class="row">
+          <div class="label">Delta by futures expiry</div>
+          <button id="delta-by-month" class="ghost" type="button">Delta by month</button>
+        </div>
+        <div class="caption" id="buckets-note">Click "Delta by month". The service shifts one forward quote at a time.</div>
+        <div class="chart-box short" id="buckets-box" hidden><canvas id="buckets-chart"></canvas></div>
+      </div>
+      <details class="panel">
+        <summary class="label">ORE trade XML</summary>
+        <pre id="trade-xml"></pre>
+      </details>
+    </div>
+  </div>
+</section>
+
+<!-- ---- Market -->
+<section class="page" id="page-market" hidden>
+  <div class="error" id="market-error"></div>
+  <div class="grid two">
+    <div class="panel"><div class="label">Natural gas forward curve <span class="caption">USD/MMBtu by futures expiry</span></div>
+      <div class="chart-box"><canvas id="gas-chart"></canvas></div></div>
+    <div class="panel"><div class="label">Oil forward curves <span class="caption">USD/bbl by futures expiry</span></div>
+      <div class="chart-box"><canvas id="oil-chart"></canvas></div></div>
+  </div>
+  <div class="panel"><div class="label">At-the-money volatility <span class="caption">lognormal, by futures contract (1 is the nearest)</span></div>
+    <div class="chart-box"><canvas id="vol-chart"></canvas></div></div>
+</section>
+
+<!-- ---- Book -->
+<section class="page" id="page-book" hidden>
+  <div class="panel">
+    <div class="row"><div class="label">Book</div><div class="caption" id="book-note"></div></div>
+    <div class="error" id="book-error"></div>
+    <table id="book-table">
+      <thead><tr><th>Trade</th><th>Product</th><th>Commodity</th><th>Terms</th><th class="num">Quantity</th><th>Added by</th><th class="num">Price (USD)</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <div class="empty" id="book-empty" hidden>The book has no trades. Add one from the Pricer.</div>
+  </div>
+</section>
+
+<!-- ---- Risk -->
+<section class="page" id="page-risk" hidden>
+  <div class="panel">
+    <div class="row">
+      <div><div class="label">Nightly risk run</div><div class="caption" id="risk-note"></div></div>
+      <button id="run-now" type="button">Run now</button>
+    </div>
+    <div class="error" id="risk-error"></div>
+    <div class="error" id="risk-failed"></div>
+    <div class="empty" id="risk-empty" hidden>No risk run yet. Click "Run now", or wait for the run at 22:00 UTC.</div>
+  </div>
+  <div id="risk-body" hidden>
+    <div class="tiles">
+      <div class="tile"><div class="label">Book value</div><div class="big" id="r-total">–</div><div class="caption">USD</div></div>
+      <div class="tile"><div class="label">Gas delta</div><div class="big" id="r-delta-NG">–</div><div class="caption" id="r-lots-NG"></div></div>
+      <div class="tile"><div class="label">WTI delta</div><div class="big" id="r-delta-CL">–</div><div class="caption" id="r-lots-CL"></div></div>
+      <div class="tile"><div class="label">Brent delta</div><div class="big" id="r-delta-B">–</div><div class="caption" id="r-lots-B"></div></div>
+    </div>
+    <div class="grid two">
+      <div class="panel"><div class="label">Stress scenarios <span class="caption">change of the book value, USD</span></div>
+        <table id="stress-table"><thead><tr><th>Scenario</th><th class="num">Book value</th><th class="num">P&amp;L</th></tr></thead><tbody></tbody></table>
+        <div class="chart-box short"><canvas id="stress-chart"></canvas></div></div>
+      <div class="panel"><div class="label">Sensitivities</div>
+        <table id="sens-table"><thead><tr><th>Commodity</th><th class="num">Delta</th><th class="num">Lots</th><th class="num">Gamma</th><th class="num">Vega (USD)</th></tr></thead><tbody></tbody></table>
+        <div class="label gap">Price by trade</div>
+        <table id="risk-trades"><thead><tr><th>Trade</th><th>Product</th><th class="num">Price (USD)</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="panel">
+      <div class="row"><div class="label">Delta by futures expiry</div>
+        <select id="risk-commodity">
+          <option value="NYMEX:NG">Henry Hub natural gas</option>
+          <option value="NYMEX:CL">WTI crude oil</option>
+          <option value="ICE:B">Brent crude oil</option>
+        </select></div>
+      <div class="chart-box"><canvas id="risk-buckets-chart"></canvas></div>
+    </div>
+  </div>
+</section>
+
+</main>
+</body>
+</html>

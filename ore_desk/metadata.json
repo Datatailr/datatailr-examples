@@ -1,0 +1,6 @@
+{
+    "name": "ORE Desk",
+    "description": "An energy options and swaptions desk on Datatailr, priced with the Open Source Risk Engine (ORE): a pricing service, a FastAPI desk app with what-if sliders, and a nightly risk workflow with bucketed deltas and stress scenarios.",
+    "tags": ["energy", "options", "swaptions", "commodities", "ORE", "QuantLib", "services", "fastapi", "workflows", "schedules", "blob storage", "demo"],
+    "author": "Datatailr"
+}

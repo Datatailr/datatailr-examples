@@ -1,0 +1,3 @@
+pydantic>=2
+open-source-risk-engine==1.8.18.0
+datatailr
