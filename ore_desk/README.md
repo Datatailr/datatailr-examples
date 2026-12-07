@@ -201,6 +201,8 @@ The service offers four tools. No tool stores or changes anything.
 
 Each tool calls the same function as the REST route, so the assistant and the app get the same numbers.
 
+The Swagger page of the service (`/docs`) lists the endpoint under "MCP". It shows how to connect an assistant, and it has examples that you can send from the page.
+
 ### On a laptop
 
 Start the service with `run_local.py`, as the section "Run it on a laptop" shows. The MCP address is `http://127.0.0.1:8811/mcp`. It needs no token.

@@ -86,6 +86,84 @@ PRICE_LADDER = (
     "Use it to show how the price moves with the market. Returns a list of shift and price in USD.\n\n" + TICKET
 )
 
+TAG = "MCP"
+SUMMARY = "The pricer as tools for an AI assistant (MCP)"
+GUIDE = f"""MCP (Model Context Protocol) is the protocol that an AI assistant, such as Claude or Copilot, uses to call tools.
+This endpoint offers the pricer as four read-only tools. Each tool calls the same function as one REST route of this page.
+
+### The tools
+
+| Tool | What it returns |
+| --- | --- |
+| `get_market` | The forward curve and the at-the-money volatilities of each commodity. |
+| `price_ticket` | The price and the Greeks of one trade ticket. |
+| `delta_by_month` | The delta of one trade ticket against each futures expiry. |
+| `price_ladder` | The price of one trade ticket for a list of forward shifts. |
+
+The assistant reads the ticket fields from the tool descriptions. The method `tools/list` returns them.
+
+### The address
+
+On a laptop the address is `http://127.0.0.1:8811/mcp`. It needs no token.
+
+On Datatailr the address has this form:
+
+`https://<your Datatailr host>/job/<environment>/ore-desk-pricing-api/mcp?{TOKEN_ARGUMENT}=<API token>`
+
+The token belongs to one Datatailr user. Datatailr checks the token and the access of that user to this service.
+The service writes the user name of each tool call to its log. Do not share the address, because it holds the token.
+
+### Connect an assistant
+
+These steps follow the documentation of each vendor.
+
+1. Claude: open the Connectors directory, select "Add", then "Add custom connector". Paste the full address and choose "No sign-in".
+   The connector is then available in the Claude add-in for Excel, under the "+" button of the chat.
+2. Copilot Studio: open the Tools page of an agent, select "Add a tool", "New tool", then "Model Context Protocol".
+   Give the address with no query. Choose the authentication "API key", the type "Query" and the parameter name `{TOKEN_ARGUMENT}`.
+   Paste the token as the key of the connection.
+3. Claude Code: run `claude mcp add --transport http ore-desk "<the full address>"`.
+
+Then ask in plain words, for example: "Price a long call on 500,000 MMBtu of Henry Hub gas, strike 3.50, expiry 19 April 2026."
+
+### Try it on this page
+
+The request is one JSON-RPC message. Choose an example and select "Execute".
+A real client sends `initialize` first. This service keeps no session, so each message also works alone."""
+
+EXAMPLES = {
+    "list": {
+        "summary": "List the tools and their descriptions",
+        "value": {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+    },
+    "market": {
+        "summary": "Call get_market",
+        "value": {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_market", "arguments": {}}},
+    },
+    "price": {
+        "summary": "Call price_ticket for a gas call option",
+        "value": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "price_ticket",
+                "arguments": {
+                    "ticket": {
+                        "product": "option",
+                        "commodity": "NYMEX:NG",
+                        "quantity": 500000,
+                        "option_type": "call",
+                        "position": "long",
+                        "strike": 3.5,
+                        "expiry": "2026-04-19",
+                    }
+                },
+            },
+        },
+    },
+}
+
 TicketArgument = Annotated[Ticket, Field(description="The trade to price. The tool description lists the fields.")]
 BumpsArgument = Annotated[list[Bump], Field(description="Optional shifts of the market before the pricing.")]
 
@@ -185,6 +263,38 @@ def create_server() -> MCPServer:
     return server
 
 
+def _document(app: FastAPI) -> None:
+    """Show the endpoint on the Swagger page. FastAPI lists only its own routes, and /mcp is not one of them."""
+    build = app.openapi
+    app.description += "\n\nAn AI assistant can use the pricer through MCP. The section MCP of this page says how."
+
+    def openapi() -> dict:
+        if app.openapi_schema is None:
+            schema = build()
+            schema.setdefault("tags", []).append({"name": TAG, "description": "The pricer as tools for an AI assistant."})
+            schema["paths"][PATH] = {
+                "post": {
+                    "tags": [TAG],
+                    "summary": SUMMARY,
+                    "description": GUIDE,
+                    "operationId": "mcp",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {"type": "object"}, "examples": EXAMPLES}},
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "One JSON-RPC answer. A tool failure has `isError: true` and the reason in its text.",
+                            "content": {"application/json": {"schema": {"type": "object"}}},
+                        }
+                    },
+                }
+            }
+        return app.openapi_schema
+
+    app.openapi = openapi
+
+
 def attach(app: FastAPI) -> MCPServer:
     """Serve the tools at /mcp of the app. The REST routes keep every other path."""
     server = create_server()
@@ -206,4 +316,5 @@ def attach(app: FastAPI) -> MCPServer:
     # One route for the exact path. A mount at "/mcp" answers POST /mcp with a redirect, and a redirect loses
     # the /job/<env>/<name> prefix. A mount at "/" takes the 404 and 405 answers of the REST routes.
     app.router.routes.append(Route(PATH, endpoint=mcp_app))
+    _document(app)
     return server

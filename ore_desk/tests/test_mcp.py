@@ -208,3 +208,35 @@ def test_the_tool_log_adds_no_second_handler(client):
     # The MCP SDK gives the root logger a handler. A handler here also would print each line twice.
     log = logging.getLogger("ore_desk.mcp")
     assert log.handlers == [] and log.isEnabledFor(logging.INFO)
+
+
+def mcp_operation(client) -> dict:
+    return client.get("/openapi.json").json()["paths"]["/mcp"]["post"]
+
+
+def test_the_openapi_document_lists_the_mcp_endpoint(client):
+    document = client.get("/openapi.json").json()
+    operation = document["paths"]["/mcp"]["post"]
+    assert operation["tags"] == ["MCP"]
+    assert "AI assistant" in operation["summary"]
+    assert "MCP" in document["info"]["description"]
+    assert {"/health", "/market", "/price", "/price/delta-by-month", "/price/ladder"} <= set(document["paths"])
+
+
+def test_the_mcp_guide_names_every_tool_and_the_address(client):
+    guide = mcp_operation(client)["description"]
+    for name in tools(client):
+        assert f"`{name}`" in guide
+    assert "/job/<environment>/ore-desk-pricing-api/mcp" in guide
+    assert "__datatailr_user_cookie__" in guide
+
+
+def test_each_example_of_the_swagger_page_is_a_valid_call(client, monkeypatch):
+    monkeypatch.setattr(pricing_api.greeks, "greeks", lambda ticket, bumps: STUB)
+    examples = mcp_operation(client)["requestBody"]["content"]["application/json"]["examples"]
+    assert {"tools/list", "tools/call"} <= {example["value"]["method"] for example in examples.values()}
+    for example in examples.values():
+        # The Swagger page sends only this Accept header.
+        answer = client.post("/mcp", json=example["value"], headers={"accept": "application/json"})
+        assert answer.status_code == 200
+        assert "error" not in answer.json() and answer.json()["result"].get("isError") is not True
