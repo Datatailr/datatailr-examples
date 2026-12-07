@@ -21,7 +21,7 @@ The example has three Datatailr jobs.
 
 | Job | Kind | What it does |
 | --- | --- | --- |
-| ORE Desk Pricing API | Service, `http://ore-desk-pricing-api` | Prices one trade ticket with ORE. Returns the price, the Greeks and the market curves. |
+| ORE Desk Pricing API | Service, `http://ore-desk-pricing-api` | Prices one trade ticket with ORE. Returns the price, the Greeks and the market curves. Offers the same functions to AI assistants as MCP tools at `/mcp`. |
 | ORE Desk | App (FastAPI) | Shows the Pricer, Market, Book and Risk pages. Sends each pricing request to the Pricing API. |
 | ORE Desk Nightly Risk | Workflow, weekdays 22:00 UTC | Revalues the book, computes sensitivities, runs stress scenarios, saves one risk run. |
 
@@ -185,6 +185,45 @@ The jobs keep these files in blob storage:
 | `ore-desk/risk/latest.json` | The newest risk run |
 
 The book is one file. The app is one process, and it changes the book one request at a time. If you run more than one app process, move each trade to its own file, because two processes can overwrite each other.
+
+## Use the pricer from an AI assistant
+
+The Pricing API also speaks MCP (Model Context Protocol), the protocol that an AI assistant uses to call tools. An assistant such as Claude or Copilot can then price a ticket for a user who types the trade in plain words. The endpoint is `/mcp` of the service. It needs no extra job.
+
+The service offers four tools. No tool stores or changes anything.
+
+| Tool | What it returns |
+| --- | --- |
+| `get_market` | The forward curve and the at-the-money volatilities of each commodity. |
+| `price_ticket` | The price and the Greeks of one trade ticket. |
+| `delta_by_month` | The delta of one trade ticket against each futures expiry. |
+| `price_ladder` | The price of one trade ticket for a list of forward shifts. |
+
+Each tool calls the same function as the REST route, so the assistant and the app get the same numbers.
+
+### On a laptop
+
+Start the service with `run_local.py`, as the section "Run it on a laptop" shows. The MCP address is `http://127.0.0.1:8811/mcp`. It needs no token.
+
+### On a Datatailr installation
+
+The MCP address has this form:
+
+```text
+https://<your Datatailr host>/job/<environment>/ore-desk-pricing-api/mcp?__datatailr_user_cookie__=<API token>
+```
+
+The token belongs to one Datatailr user. Datatailr checks the token and the access of that user to the service before the request reaches the service. A user with no access to the job gets no answer from the tools. The service writes one log line for each tool call, with the tool name and the user name. Read the lines with `dt log read ore-desk-pricing-api`.
+
+The token is the API token that Datatailr issues for an Excel add-in. Datatailr has no page yet that issues a token for another client. Ask your Datatailr contact for a token.
+
+Do not use the token of a user who also uses an Excel add-in. Datatailr keeps one token for each user, so a new token stops the add-in of that user.
+
+Do not share the address. It holds the token, and the token gives the access of its user. This form is for a proof of concept. The service removes the token from its own access log.
+
+The assistant calls the address from the network of its vendor, not from your computer. Claude and Copilot Studio can reach the service only if your Datatailr host accepts connections from the internet.
+
+In Claude, add the address as a custom connector. The connector then also works in Claude for Excel. In Copilot Studio, add the address to an agent as an MCP tool with no authentication, because the token is in the address.
 
 ## Use your own market data
 

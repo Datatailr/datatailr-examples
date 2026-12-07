@@ -6,13 +6,22 @@ route of pricing_api, so the two paths give the same numbers.
 
 The endpoint holds no session. Each request is one POST with a JSON answer, so it
 passes the Datatailr proxies like every other request to the service.
+
+On a cluster the caller sends a Datatailr API token in the query argument
+__datatailr_user_cookie__. The platform checks it and gives the service the user in
+the x-datatailr-user header. This module writes the user of each tool call to the
+log, and it keeps the token out of the access log.
 """
 
 import contextlib
+import json
+import logging
+import re
+import sys
 from typing import Annotated
 
 from fastapi import FastAPI
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -25,6 +34,7 @@ from ore_desk.common.market import Bump
 from ore_desk.common.tickets import Ticket
 
 PATH = "/mcp"
+TOKEN_ARGUMENT = "__datatailr_user_cookie__"
 READ_ONLY = ToolAnnotations(readOnlyHint=True)  # no tool changes anything
 
 INSTRUCTIONS = (
@@ -79,6 +89,55 @@ TicketArgument = Annotated[Ticket, Field(description="The trade to price. The to
 BumpsArgument = Annotated[list[Bump], Field(description="Optional shifts of the market before the pricing.")]
 
 
+log = logging.getLogger("ore_desk.mcp")
+_TOKEN = re.compile(rf"({TOKEN_ARGUMENT}=)[^&\s\"]+")
+_UNSAFE = re.compile(r"[^\w.@-]")  # a name from a request must not start a new log line
+
+
+def redact(text: str) -> str:
+    """The text with the value of every API token replaced by ***."""
+    return _TOKEN.sub(r"\1***", text)
+
+
+class TokenFilter(logging.Filter):
+    """Keeps the API token out of the access log. uvicorn prints the query string of each request."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(arg) if isinstance(arg, str) else arg for arg in record.args)
+        return True
+
+
+def caller(headers) -> str:
+    """The name in the x-datatailr-user header. The platform puts it there. On a laptop it is 'local'."""
+    try:
+        name = json.loads((headers or {}).get("x-datatailr-user", "null")).get("name")
+    except (AttributeError, ValueError):
+        name = None
+    return _UNSAFE.sub("?", str(name)) if name else "local"
+
+
+async def log_tool_calls(ctx, call_next):
+    """One log line for each tool call, also for a call that the argument check refuses."""
+    if ctx.method == "tools/call":
+        tool = _UNSAFE.sub("?", str((ctx.params or {}).get("name")))
+        log.info("mcp tool=%s user=%s", tool, caller(getattr(ctx.request, "headers", None)))
+    return await call_next(ctx)
+
+
+def _start_logging() -> None:
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, TokenFilter) for item in access.filters):
+        access.addFilter(TokenFilter())
+    log.setLevel(logging.INFO)
+    if not log.hasHandlers():  # the MCP SDK gives the root logger a handler. Without one, INFO records need one here
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(levelname)s:     %(message)s"))
+        log.addHandler(handler)
+
+
 @contextlib.contextmanager
 def _reason():
     """The assistant gets the reason of a pricing failure. Without this it gets only 'Error executing tool'."""
@@ -91,29 +150,28 @@ def _reason():
 def create_server() -> MCPServer:
     from ore_desk.services import pricing_api as api  # pricing_api imports this module
 
-    server = MCPServer("ORE Desk Pricing API", instructions=INSTRUCTIONS)
+    server = MCPServer("ORE Desk Pricing API", instructions=INSTRUCTIONS, middleware=[log_tool_calls])
 
     @server.tool(annotations=READ_ONLY)
-    def get_market(ctx: Context) -> api.MarketResponse:
+    def get_market() -> api.MarketResponse:
         """The sample market: for each commodity the unit, the futures lot size, the forward curve
         (futures expiry date and price in USD) and the at-the-money volatilities."""
         return api.get_market()
 
     @server.tool(annotations=READ_ONLY, description=PRICE_TICKET)
-    def price_ticket(ticket: TicketArgument, ctx: Context, bumps: BumpsArgument = []) -> Greeks:
+    def price_ticket(ticket: TicketArgument, bumps: BumpsArgument = []) -> Greeks:
         with _reason():
             priced = api.post_price(api.PriceRequest(ticket=ticket, bumps=bumps))
         return Greeks(**priced.model_dump(exclude={"trade_xml"}))
 
     @server.tool(annotations=READ_ONLY, description=DELTA_BY_MONTH)
-    def delta_by_month(ticket: TicketArgument, ctx: Context, bumps: BumpsArgument = []) -> api.BucketsResponse:
+    def delta_by_month(ticket: TicketArgument, bumps: BumpsArgument = []) -> api.BucketsResponse:
         with _reason():
             return api.post_delta_by_month(api.PriceRequest(ticket=ticket, bumps=bumps))
 
     @server.tool(annotations=READ_ONLY, description=PRICE_LADDER)
     def price_ladder(
         ticket: TicketArgument,
-        ctx: Context,
         shifts_pct: Annotated[
             list[api.Shift],
             Field(max_length=41, description="Forward shifts in percent, 41 at most. The default is -30 to 30 in steps of 5."),
@@ -139,6 +197,7 @@ def attach(app: FastAPI) -> MCPServer:
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI):
+        _start_logging()
         async with server.session_manager.run():
             yield
 

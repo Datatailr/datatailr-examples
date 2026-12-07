@@ -1,6 +1,7 @@
 """The MCP endpoint of the Pricing API: the tools that an AI assistant calls at /mcp."""
 
 import json
+import logging
 from datetime import date
 
 import pytest
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from ore_desk.common.engine import OreError
 from ore_desk.common.greeks import Greeks
-from ore_desk.services import pricing_api
+from ore_desk.services import mcp_tools, pricing_api
 
 HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
 USER = {"x-datatailr-user": json.dumps({"name": "alice"})}
@@ -142,3 +143,55 @@ def test_initialize_twice_and_a_call_with_no_initialize_succeed(client):
 def test_the_rest_routes_still_answer(client):
     assert client.get("/health").text.strip() == "OK"
     assert client.get("/nope").status_code == 404
+
+
+def logged(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name == "ore_desk.mcp"]
+
+
+def test_redact_hides_the_token_value():
+    assert mcp_tools.redact("/mcp?__datatailr_user_cookie__=abc123&x=1") == "/mcp?__datatailr_user_cookie__=***&x=1"
+    assert (
+        mcp_tools.redact('"POST /mcp?__datatailr_user_cookie__=a+b/c== HTTP/1.1" 200')
+        == '"POST /mcp?__datatailr_user_cookie__=*** HTTP/1.1" 200'
+    )
+    assert mcp_tools.redact("/price") == "/price"
+
+
+def test_the_filter_rewrites_an_access_record():
+    args = ("1.2.3.4:5", "POST", "/mcp?__datatailr_user_cookie__=abc123", "1.1", 200)
+    record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d', args, None)
+    assert mcp_tools.TokenFilter().filter(record) is True
+    assert "abc123" not in record.getMessage() and "***" in record.getMessage()
+    assert record.args[4] == 200
+
+
+def test_the_access_logger_has_one_filter_after_startup(client):
+    filters = [f for f in logging.getLogger("uvicorn.access").filters if isinstance(f, mcp_tools.TokenFilter)]
+    assert len(filters) == 1
+
+
+def test_a_tool_call_logs_the_tool_and_the_user(client, caplog):
+    with caplog.at_level(logging.INFO, logger="ore_desk.mcp"):
+        call(client, "get_market", {})
+    assert logged(caplog) == ["mcp tool=get_market user=alice"]
+
+
+def test_a_call_with_no_user_header_logs_local(client, caplog):
+    with caplog.at_level(logging.INFO, logger="ore_desk.mcp"):
+        result = call(client, "get_market", {}, headers={})
+    assert result["isError"] is False
+    assert logged(caplog) == ["mcp tool=get_market user=local"]
+
+
+def test_a_call_with_a_broken_user_header_logs_local(client, caplog):
+    with caplog.at_level(logging.INFO, logger="ore_desk.mcp"):
+        result = call(client, "get_market", {}, headers={"x-datatailr-user": "not json"})
+    assert result["isError"] is False
+    assert logged(caplog) == ["mcp tool=get_market user=local"]
+
+
+def test_the_tool_log_adds_no_second_handler(client):
+    # The MCP SDK gives the root logger a handler. A handler here also would print each line twice.
+    log = logging.getLogger("ore_desk.mcp")
+    assert log.handlers == [] and log.isEnabledFor(logging.INFO)
