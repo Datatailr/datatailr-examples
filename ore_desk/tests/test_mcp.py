@@ -270,3 +270,12 @@ def test_the_swagger_page_works_under_the_url_prefix():
     assert f"url: '{PREFIX}/openapi.json'" in behind_proxy.get("/docs").text
     assert behind_proxy.get("/openapi.json").json()["servers"] == [{"url": PREFIX}]
     assert behind_proxy.get("/health").text.strip() == "OK"
+
+
+def test_a_get_or_a_delete_on_the_endpoint_is_refused_at_once(client):
+    # The service sends no messages of its own, so it offers no event stream. The MCP rule for that is 405.
+    # An open stream with no data gave no answer at all through the Datatailr proxies.
+    for method in ("GET", "DELETE"):
+        answer = client.request(method, "/mcp", headers={"accept": "text/event-stream"})
+        assert answer.status_code == 405
+        assert answer.headers["allow"] == "POST"

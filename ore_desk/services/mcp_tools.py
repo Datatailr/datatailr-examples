@@ -315,6 +315,8 @@ def attach(app: FastAPI) -> MCPServer:
     app.router.lifespan_context = lifespan
     # One route for the exact path. A mount at "/mcp" answers POST /mcp with a redirect, and a redirect loses
     # the /job/<env>/<name> prefix. A mount at "/" takes the 404 and 405 answers of the REST routes.
-    app.router.routes.append(Route(PATH, endpoint=mcp_app))
+    # POST only. The service sends no messages of its own, so it offers no event stream on GET, and the MCP rule
+    # for that is the answer 405. An open stream with no data gave a client no answer through the Datatailr proxies.
+    app.router.routes.append(Route(PATH, endpoint=mcp_app, methods=["POST"]))
     _document(app)
     return server
