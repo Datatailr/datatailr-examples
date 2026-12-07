@@ -56,6 +56,13 @@ def test_service_job(deployed):
     assert "budget" not in job and "acl" not in job
 
 
+def test_the_service_requires_the_pinned_mcp_package(deployed):
+    d, jobs = deployed
+    d.deploy_service()
+    (job,) = jobs
+    assert "mcp==2.3.0" in requirements(job)
+
+
 def test_app_job(deployed):
     d, jobs = deployed
     d.deploy_app()

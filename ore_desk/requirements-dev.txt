@@ -6,3 +6,4 @@ pydantic>=2
 requests
 datatailr
 open-source-risk-engine==1.8.18.0
+mcp==2.3.0

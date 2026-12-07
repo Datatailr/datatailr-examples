@@ -5,6 +5,7 @@ The service holds no state. Every request prices against the sample market
 with the bumps that the request carries.
 """
 
+import os
 from typing import Annotated
 
 from fastapi import FastAPI
@@ -17,6 +18,7 @@ from ore_desk.common.engine import OreError
 from ore_desk.common.market import Bump
 from ore_desk.common.tickets import Ticket
 from ore_desk.common.trade_xml import to_trade_xml
+from ore_desk.services import mcp_tools
 
 DEFAULT_SHIFTS = list(range(-30, 31, 5))
 Shift = Annotated[float, Field(gt=-90, le=500)]
@@ -120,7 +122,20 @@ def post_ladder(request: LadderRequest):
     return LadderResponse(points=greeks.ladder(request.ticket, request.shifts_pct, request.bumps))
 
 
+mcp_tools.attach(app)  # the same four functions as MCP tools, at /mcp
+
+
+def root_path() -> str:
+    """The URL prefix of the service on Datatailr: /job/<environment>/<name>. On a laptop it is empty.
+
+    The platform proxy removes the prefix from each request. The Swagger page needs it,
+    because the browser loads the OpenAPI document and sends the examples under the prefix.
+    """
+    name = os.environ.get("DATATAILR_JOB_NAME")
+    return f"/job/{os.environ.get('DATATAILR_JOB_ENVIRONMENT', 'dev')}/{name}" if name else ""
+
+
 def main(port):
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=int(port))
+    uvicorn.run(app, host="0.0.0.0", port=int(port), root_path=root_path())
