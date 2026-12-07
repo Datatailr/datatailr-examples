@@ -2,7 +2,7 @@ pytest
 httpx
 fastapi
 uvicorn
-pydantic>=2
+pydantic>=2.14.4
 requests
 datatailr
 open-source-risk-engine==1.8.18.0
