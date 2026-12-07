@@ -213,7 +213,7 @@ The MCP address has this form:
 https://<your Datatailr host>/job/<environment>/ore-desk-pricing-api/mcp?__datatailr_user_cookie__=<API token>
 ```
 
-The token belongs to one Datatailr user. Datatailr checks the token and the access of that user to the service before the request reaches the service. A user with no access to the job gets no answer from the tools. The service writes one log line for each tool call, with the tool name and the user name. Read the lines with `dt log read ore-desk-pricing-api`.
+The token belongs to one Datatailr user. Datatailr checks the token and the access of that user to the service before the request reaches the service. A user with no access to the job gets no answer from the tools. The service writes one log line for each tool call, with the tool name and the user name. The lines are in the error stream of the job log. Read them with `dt log read -r ore-desk-pricing-api`.
 
 The token is the API token that Datatailr issues for an Excel add-in. Datatailr has no page yet that issues a token for another client. Ask your Datatailr contact for a token.
 
