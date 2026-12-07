@@ -119,10 +119,9 @@ These steps follow the documentation of each vendor.
 
 1. Claude: open the Connectors directory, select "Add", then "Add custom connector". Paste the full address and choose "No sign-in".
    The connector is then available in the Claude add-in for Excel, under the "+" button of the chat.
-2. Copilot Studio: open the Tools page of an agent, select "Add a tool", "New tool", then "Model Context Protocol".
-   Give the address with no query. Choose the authentication "API key", the type "Query" and the parameter name `{TOKEN_ARGUMENT}`.
-   Paste the token as the key of the connection.
-3. Claude Code: run `claude mcp add --transport http ore-desk "<the full address>"`.
+2. Claude Code: run `claude mcp add --transport http ore-desk "<the full address>"`.
+
+A test with Copilot Studio did not connect, and the cause is not known yet.
 
 Then ask in plain words, for example: "Price a long call on 500,000 MMBtu of Henry Hub gas, strike 3.50, expiry 19 April 2026."
 
