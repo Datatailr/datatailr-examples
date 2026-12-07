@@ -240,3 +240,33 @@ def test_each_example_of_the_swagger_page_is_a_valid_call(client, monkeypatch):
         answer = client.post("/mcp", json=example["value"], headers={"accept": "application/json"})
         assert answer.status_code == 200
         assert "error" not in answer.json() and answer.json()["result"].get("isError") is not True
+
+
+PREFIX = "/job/dev/ore-desk-pricing-api"
+
+
+def test_the_url_prefix_comes_from_the_job_variables(monkeypatch):
+    monkeypatch.delenv("DATATAILR_JOB_NAME", raising=False)
+    assert pricing_api.root_path() == ""  # a laptop
+    monkeypatch.setenv("DATATAILR_JOB_NAME", "ore-desk-pricing-api")
+    monkeypatch.setenv("DATATAILR_JOB_ENVIRONMENT", "dev")
+    assert pricing_api.root_path() == PREFIX
+
+
+def test_main_gives_the_url_prefix_to_the_server(monkeypatch):
+    import uvicorn
+
+    started = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **options: started.update(options))
+    monkeypatch.setenv("DATATAILR_JOB_NAME", "ore-desk-pricing-api")
+    monkeypatch.setenv("DATATAILR_JOB_ENVIRONMENT", "dev")
+    pricing_api.main("8080")
+    assert started == {"host": "0.0.0.0", "port": 8080, "root_path": PREFIX}
+
+
+def test_the_swagger_page_works_under_the_url_prefix():
+    # On Datatailr the browser sees the service under /job/<environment>/<name>. The proxy removes the prefix.
+    behind_proxy = TestClient(pricing_api.app, root_path=PREFIX)
+    assert f"url: '{PREFIX}/openapi.json'" in behind_proxy.get("/docs").text
+    assert behind_proxy.get("/openapi.json").json()["servers"] == [{"url": PREFIX}]
+    assert behind_proxy.get("/health").text.strip() == "OK"

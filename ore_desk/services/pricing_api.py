@@ -5,6 +5,7 @@ The service holds no state. Every request prices against the sample market
 with the bumps that the request carries.
 """
 
+import os
 from typing import Annotated
 
 from fastapi import FastAPI
@@ -124,7 +125,17 @@ def post_ladder(request: LadderRequest):
 mcp_tools.attach(app)  # the same four functions as MCP tools, at /mcp
 
 
+def root_path() -> str:
+    """The URL prefix of the service on Datatailr: /job/<environment>/<name>. On a laptop it is empty.
+
+    The platform proxy removes the prefix from each request. The Swagger page needs it,
+    because the browser loads the OpenAPI document and sends the examples under the prefix.
+    """
+    name = os.environ.get("DATATAILR_JOB_NAME")
+    return f"/job/{os.environ.get('DATATAILR_JOB_ENVIRONMENT', 'dev')}/{name}" if name else ""
+
+
 def main(port):
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=int(port))
+    uvicorn.run(app, host="0.0.0.0", port=int(port), root_path=root_path())
