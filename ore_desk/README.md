@@ -223,7 +223,7 @@ Do not share the address. It holds the token, and the token gives the access of 
 
 The assistant calls the address from the network of its vendor, not from your computer. Claude and Copilot Studio can reach the service only if your Datatailr host accepts connections from the internet.
 
-In Claude, add the address as a custom connector. The connector then also works in Claude for Excel. In Copilot Studio, add the address to an agent as an MCP tool with no authentication, because the token is in the address.
+Add the address to the assistant as a remote MCP server. In Claude, this is a custom connector. The address was tested with the MCP Python SDK client. It was not tested yet with Claude or with Copilot Studio.
 
 ## Use your own market data
 

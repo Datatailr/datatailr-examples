@@ -142,7 +142,15 @@ def test_initialize_twice_and_a_call_with_no_initialize_succeed(client):
 
 def test_the_rest_routes_still_answer(client):
     assert client.get("/health").text.strip() == "OK"
-    assert client.get("/nope").status_code == 404
+
+
+def test_the_rest_errors_keep_their_json_answers(client):
+    # The desk app reads the JSON of an error. An answer in plain text looks like a service that is down.
+    unknown = client.get("/nope")
+    assert unknown.status_code == 404 and unknown.json() == {"detail": "Not Found"}
+    wrong_method = client.get("/price")
+    assert wrong_method.status_code == 405 and wrong_method.json() == {"detail": "Method Not Allowed"}
+    assert client.post("/price/", json={}, follow_redirects=False).status_code == 307
 
 
 def logged(caplog) -> list[str]:
@@ -156,6 +164,11 @@ def test_redact_hides_the_token_value():
         == '"POST /mcp?__datatailr_user_cookie__=*** HTTP/1.1" 200'
     )
     assert mcp_tools.redact("/price") == "/price"
+
+
+def test_redact_hides_a_token_under_an_upper_case_name():
+    # nginx reads the argument name without case, so this spelling is a valid token also.
+    assert mcp_tools.redact("/mcp?__DATATAILR_USER_COOKIE__=abc123") == "/mcp?__DATATAILR_USER_COOKIE__=***"
 
 
 def test_the_filter_rewrites_an_access_record():

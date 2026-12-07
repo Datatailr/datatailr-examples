@@ -26,6 +26,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.routing import Route
 
 from ore_desk.common.constants import BANNER
 from ore_desk.common.engine import OreError
@@ -90,7 +91,7 @@ BumpsArgument = Annotated[list[Bump], Field(description="Optional shifts of the 
 
 
 log = logging.getLogger("ore_desk.mcp")
-_TOKEN = re.compile(rf"({TOKEN_ARGUMENT}=)[^&\s\"]+")
+_TOKEN = re.compile(rf"({TOKEN_ARGUMENT}=)[^&\s\"]+", re.IGNORECASE)  # nginx reads the name without case
 _UNSAFE = re.compile(r"[^\w.@-]")  # a name from a request must not start a new log line
 
 
@@ -185,7 +186,7 @@ def create_server() -> MCPServer:
 
 
 def attach(app: FastAPI) -> MCPServer:
-    """Serve the tools at /mcp of the app. Call it after the last REST route: the MCP app takes every other path."""
+    """Serve the tools at /mcp of the app. The REST routes keep every other path."""
     server = create_server()
     mcp_app = server.streamable_http_app(
         streamable_http_path=PATH,
@@ -202,6 +203,7 @@ def attach(app: FastAPI) -> MCPServer:
             yield
 
     app.router.lifespan_context = lifespan
-    # A mount at "/mcp" answers POST /mcp with a redirect, and a redirect loses the /job/<env>/<name> prefix.
-    app.mount("/", mcp_app)
+    # One route for the exact path. A mount at "/mcp" answers POST /mcp with a redirect, and a redirect loses
+    # the /job/<env>/<name> prefix. A mount at "/" takes the 404 and 405 answers of the REST routes.
+    app.router.routes.append(Route(PATH, endpoint=mcp_app))
     return server
