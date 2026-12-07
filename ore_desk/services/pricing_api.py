@@ -17,6 +17,7 @@ from ore_desk.common.engine import OreError
 from ore_desk.common.market import Bump
 from ore_desk.common.tickets import Ticket
 from ore_desk.common.trade_xml import to_trade_xml
+from ore_desk.services import mcp_tools
 
 DEFAULT_SHIFTS = list(range(-30, 31, 5))
 Shift = Annotated[float, Field(gt=-90, le=500)]
@@ -118,6 +119,9 @@ def post_delta_by_month(request: PriceRequest):
 @app.post("/price/ladder", response_model=LadderResponse, summary="Price for a list of forward shifts")
 def post_ladder(request: LadderRequest):
     return LadderResponse(points=greeks.ladder(request.ticket, request.shifts_pct, request.bumps))
+
+
+mcp_tools.attach(app)  # the same four functions as MCP tools, at /mcp
 
 
 def main(port):

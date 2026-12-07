@@ -1,0 +1,144 @@
+"""The MCP endpoint of the Pricing API: the tools that an AI assistant calls at /mcp."""
+
+import json
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ore_desk.common.engine import OreError
+from ore_desk.common.greeks import Greeks
+from ore_desk.services import pricing_api
+
+HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+USER = {"x-datatailr-user": json.dumps({"name": "alice"})}
+CALL = dict(product="option", commodity="NYMEX:NG", quantity=500000, option_type="call", position="long", strike=3.5, expiry="2026-04-19")
+STUB = Greeks(price=1.0, delta=2.0, gamma=3.0, vega=4.0, delta_lots=0.0002, unit="MMBtu")
+INITIALIZE = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(pricing_api.app) as started:  # runs the lifespan once for the module
+        yield started
+
+
+def rpc(client, method, params=None, path="/mcp", headers=USER):
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+    return client.post(path, json=body, headers={**HEADERS, **headers}, follow_redirects=False)
+
+
+def call(client, name, arguments, **kwargs):
+    return rpc(client, "tools/call", {"name": name, "arguments": arguments}, **kwargs).json()["result"]
+
+
+def text(result) -> str:
+    return result["content"][0]["text"]
+
+
+def tools(client) -> dict:
+    return {tool["name"]: tool for tool in rpc(client, "tools/list").json()["result"]["tools"]}
+
+
+def test_the_four_tools_are_listed_as_read_only(client):
+    listed = tools(client)
+    assert set(listed) == {"get_market", "price_ticket", "delta_by_month", "price_ladder"}
+    assert all(tool["annotations"]["readOnlyHint"] is True for tool in listed.values())
+
+
+def test_the_price_tool_description_names_commodities_units_and_market_date(client):
+    description = tools(client)["price_ticket"]["description"]
+    for fact in ("NYMEX:NG", "NYMEX:CL", "ICE:B", "MMBtu", "barrels", "2025-02-10"):
+        assert fact in description
+    for product in ("option", "strip", "apo", "swap", "swaption"):
+        assert f'"{product}"' in description
+
+
+def test_get_market_returns_the_three_curves(client):
+    market = call(client, "get_market", {})["structuredContent"]
+    assert market["market_date"] == "2025-02-10"
+    assert len(market["commodities"]) == 3
+
+
+def test_price_ticket_returns_the_greeks_without_the_trade_xml(client, monkeypatch):
+    monkeypatch.setattr(pricing_api.greeks, "greeks", lambda ticket, bumps: STUB)
+    result = call(client, "price_ticket", {"ticket": CALL})
+    assert result["structuredContent"] == STUB.model_dump()
+    assert "trade_xml" not in text(result)
+
+
+def test_delta_by_month_returns_unit_and_buckets(client, monkeypatch):
+    monkeypatch.setattr(pricing_api.greeks, "delta_by_expiry", lambda tickets, commodity, bumps: [(date(2026, 4, 28), 5.0)])
+    result = call(client, "delta_by_month", {"ticket": CALL})
+    assert result["structuredContent"] == {"unit": "MMBtu", "buckets": [["2026-04-28", 5.0]]}
+
+
+def test_price_ladder_uses_the_default_shifts(client, monkeypatch):
+    seen = []
+
+    def ladder(ticket, shifts, bumps):
+        seen.append(shifts)
+        return [(0.0, 1.0)]
+
+    monkeypatch.setattr(pricing_api.greeks, "ladder", ladder)
+    result = call(client, "price_ladder", {"ticket": CALL})
+    assert seen == [list(range(-30, 31, 5))]
+    assert result["structuredContent"] == {"points": [[0.0, 1.0]]}
+
+
+def test_a_wrong_ticket_returns_the_reason(client):
+    result = call(client, "price_ticket", {"ticket": {**CALL, "expiry": "2020-01-01"}})
+    assert result["isError"] is True
+    assert "expiry must be after the market date" in text(result)
+
+
+def test_an_unknown_ticket_field_is_named_in_the_error(client):
+    result = call(client, "price_ticket", {"ticket": {**CALL, "colour": "red"}})
+    assert result["isError"] is True
+    assert "colour" in text(result)
+
+
+def test_too_many_shifts_are_refused(client):
+    result = call(client, "price_ladder", {"ticket": CALL, "shifts_pct": [float(shift) for shift in range(42)]})
+    assert result["isError"] is True
+    assert "shifts_pct" in text(result)
+
+
+def test_an_ore_failure_returns_the_ore_message(client, monkeypatch):
+    def fail(ticket, bumps):
+        raise OreError("no curve for ICE:B")
+
+    monkeypatch.setattr(pricing_api.greeks, "greeks", fail)
+    result = call(client, "price_ticket", {"ticket": CALL})
+    assert result["isError"] is True
+    assert "no curve for ICE:B" in text(result)
+
+
+def test_a_bad_bump_returns_the_reason(client, monkeypatch):
+    def fail(ticket, bumps):
+        raise ValueError("the bumped price is not positive")
+
+    monkeypatch.setattr(pricing_api.greeks, "greeks", fail)
+    result = call(client, "price_ticket", {"ticket": CALL})
+    assert result["isError"] is True
+    assert "the bumped price is not positive" in text(result)
+
+
+def test_the_endpoint_answers_with_a_token_in_the_query_and_no_redirect(client):
+    assert rpc(client, "tools/list", path="/mcp?__datatailr_user_cookie__=abc").status_code == 200
+
+
+def test_an_unknown_host_header_is_accepted(client):
+    headers = {**USER, "host": "ore-desk-pricing-api.dev.example.local"}
+    assert rpc(client, "tools/list", headers=headers).status_code == 200
+
+
+def test_initialize_twice_and_a_call_with_no_initialize_succeed(client):
+    assert rpc(client, "initialize", INITIALIZE).status_code == 200
+    assert rpc(client, "initialize", INITIALIZE).status_code == 200
+    assert call(client, "get_market", {})["isError"] is False
+
+
+def test_the_rest_routes_still_answer(client):
+    assert client.get("/health").text.strip() == "OK"
+    assert client.get("/nope").status_code == 404
