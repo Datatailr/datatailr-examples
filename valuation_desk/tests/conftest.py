@@ -154,3 +154,9 @@ def de() -> dict:
 def jpm() -> dict:
     """Trimmed SEC company facts of JPMorgan, a bank without capital expenditure."""
     return _load_facts("JPM")
+
+
+@pytest.fixture
+def cmi() -> dict:
+    """Trimmed SEC company facts of Cummins, which reports debt with lease obligations."""
+    return _load_facts("CMI")

@@ -110,3 +110,26 @@ def test_growth_uses_the_oldest_year_when_the_history_is_short():
     assert a.revenue_growth == pytest.approx(0.10)
     assert a.tax_rate == 0.21  # no pretax income in the facts
     assert a.da_pct == 0.0
+
+
+def test_cummins_debt_includes_leases_and_short_term_borrowing(cmi):
+    fy = annual_history(cmi)[-1]
+    assert fy.year == 2025
+    assert fy.debt == pytest.approx(7_552, abs=5)
+
+
+def _balance(tag: str, value: int, unit: str = "USD") -> dict:
+    row = {"end": "2024-12-31", "val": value, "filed": "2025-02-01", "form": "10-K", "fp": "FY"}
+    return {tag: {"units": {unit: [row]}}}
+
+
+def test_a_year_with_only_short_term_debt_has_no_debt_value():
+    facts = _facts([_row("2024-01-01", "2024-12-31", 100_000_000, "2025-02-01")])
+    facts["facts"]["us-gaap"].update(_balance("ShortTermBorrowings", 5_000_000))
+    assert annual_history(facts)[-1].debt is None
+
+
+def test_a_fact_in_another_unit_is_ignored():
+    facts = _facts([_row("2024-01-01", "2024-12-31", 100_000_000, "2025-02-01")])
+    facts["facts"]["us-gaap"].update(_balance("LongTermDebt", 7_000_000, unit="EUR"))
+    assert annual_history(facts)[-1].debt is None

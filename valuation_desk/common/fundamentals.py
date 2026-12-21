@@ -66,13 +66,15 @@ CASH_TAGS = (
     "Cash",
 )
 TOTAL_DEBT_TAGS = ("LongTermDebt",)
-LONG_DEBT_TAGS = ("LongTermDebtNoncurrent",)
-CURRENT_DEBT_TAGS = ("LongTermDebtCurrent",)
-SHORT_DEBT_TAGS = ("ShortTermBorrowings", "CommercialPaper")
+TOTAL_DEBT_WITH_LEASES_TAGS = ("DebtAndCapitalLeaseObligations",)
+LONG_DEBT_TAGS = ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations")
+CURRENT_DEBT_TAGS = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent")
+SHORT_BORROWING_TAGS = ("ShortTermBorrowings",)
+SHORT_OTHER_DEBT_TAGS = ("CommercialPaper", "ShortTermBankLoansAndNotesPayable")
 ALL_TAGS = tuple(dict.fromkeys(
     REVENUE_TAGS + EBIT_TAGS + D_AND_A_TAGS + CAPEX_TAGS + TAX_TAGS + PRETAX_TAGS
-    + NET_INCOME_TAGS + CASH_TAGS + TOTAL_DEBT_TAGS + LONG_DEBT_TAGS + CURRENT_DEBT_TAGS
-    + SHORT_DEBT_TAGS
+    + NET_INCOME_TAGS + CASH_TAGS + TOTAL_DEBT_TAGS + TOTAL_DEBT_WITH_LEASES_TAGS + LONG_DEBT_TAGS
+    + CURRENT_DEBT_TAGS + SHORT_BORROWING_TAGS + SHORT_OTHER_DEBT_TAGS
 ))
 
 
@@ -97,9 +99,13 @@ def annual_history(facts: dict, years: int = 6) -> list[FiscalYear]:
     """Return the newest fiscal years of a company, oldest first.
 
     The revenue decides which years exist. Every other item is matched by the end date of the year.
-    The debt is the tag LongTermDebt when it is reported for that year end. If not, it is
-    LongTermDebtNoncurrent plus LongTermDebtCurrent, when these are reported. In both cases
-    ShortTermBorrowings, or CommercialPaper if that is missing, is added when it is reported.
+    The debt is the long-term part plus the short-term part. The long-term part is, in this order:
+    LongTermDebt; DebtAndCapitalLeaseObligations; or the non-current part (LongTermDebtNoncurrent,
+    else LongTermDebtAndCapitalLeaseObligations) plus the current part (LongTermDebtCurrent, else
+    LongTermDebtAndCapitalLeaseObligationsCurrent) when one is reported. The short-term part is
+    ShortTermBorrowings. If that is missing, it is CommercialPaper plus
+    ShortTermBankLoansAndNotesPayable, each when reported. If a year has no long-term part, the
+    debt of that year is None, because the short-term part alone would understate it.
     """
     revenue = _flows(facts, REVENUE_TAGS)
     if not revenue:
@@ -130,7 +136,7 @@ def shares_outstanding(facts: dict) -> float:
     The cover page count is used because older counts in the history do not match the
     current share price after a stock split.
     """
-    rows = _units(facts, "dei", SHARES_TAG)
+    rows = _units(facts, "dei", SHARES_TAG, "shares")
     if not rows:
         raise ValueError("SEC has no share count for this company.")
     newest = max(rows, key=lambda row: (row["end"], row["filed"]))
@@ -189,11 +195,12 @@ def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
     )
 
 
-def _units(facts: dict, taxonomy: str, tag: str) -> list[dict]:
+def _units(facts: dict, taxonomy: str, tag: str, unit: str = "USD") -> list[dict]:
+    """Return the rows of one tag in one unit. Money uses the unit USD and shares use "shares"."""
     node = facts.get("facts", {}).get(taxonomy, {}).get(tag)
     if node is None:
         return []
-    return [row for rows in node["units"].values() for row in rows]
+    return node["units"].get(unit, [])
 
 
 def _newest_by_end(rows: list[dict]) -> dict[date, float]:
@@ -249,17 +256,24 @@ def _balances(facts: dict, tags: tuple[str, ...]) -> dict[date, float]:
 
 def _debt(facts: dict) -> dict[date, float]:
     total = _balances(facts, TOTAL_DEBT_TAGS)
+    total_with_leases = _balances(facts, TOTAL_DEBT_WITH_LEASES_TAGS)
     long_term = _balances(facts, LONG_DEBT_TAGS)
     current = _balances(facts, CURRENT_DEBT_TAGS)
-    short_term = _balances(facts, SHORT_DEBT_TAGS)
+    borrowings = _balances(facts, SHORT_BORROWING_TAGS)
+    other_short = [_balances(facts, (tag,)) for tag in SHORT_OTHER_DEBT_TAGS]
     debt: dict[date, float] = {}
-    for end in set(total) | set(long_term) | set(current) | set(short_term):
+    for end in set(total) | set(total_with_leases) | set(long_term):
         if end in total:
-            parts = [total[end]]
+            long_part = total[end]
+        elif end in total_with_leases:
+            long_part = total_with_leases[end]
+        elif end in long_term:
+            long_part = long_term[end] + current.get(end, 0.0)
         else:
-            parts = [part[end] for part in (long_term, current) if end in part]
-        if end in short_term:
-            parts.append(short_term[end])
-        if parts:
-            debt[end] = sum(parts)
+            continue
+        if end in borrowings:
+            short_part = borrowings[end]
+        else:
+            short_part = sum(values.get(end, 0.0) for values in other_short)
+        debt[end] = long_part + short_part
     return debt

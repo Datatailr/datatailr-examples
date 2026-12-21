@@ -1,4 +1,4 @@
-"""Download the SEC company facts of six companies and keep only what the tests need.
+"""Download the SEC company facts of seven companies and keep only what the tests need.
 
 Run it from the repository root. It is the only code of the template that contacts the network:
 
@@ -18,7 +18,7 @@ from valuation_desk.common.fundamentals import ALL_TAGS, ANNUAL_FORMS, SHARES_TA
 from valuation_desk.common.sec import SecClient
 from valuation_desk.common.store import MemoryStore
 
-TICKERS = ("CAT", "AAPL", "MSFT", "NVDA", "DE", "JPM")
+TICKERS = ("CAT", "CMI", "AAPL", "MSFT", "NVDA", "DE", "JPM")
 FIRST_END = "2018-01-01"
 MAX_BYTES = 200_000
 FIXTURE_DIR = Path(__file__).parent
@@ -51,7 +51,7 @@ def _trim_tag(node: dict, annual_only: bool) -> dict:
 
 
 def main() -> None:
-    client = SecClient(MemoryStore())
+    client = SecClient(MemoryStore(), min_interval_s=0.5)
     for ticker in TICKERS:
         text = json.dumps(trim(client.company_facts(ticker)), separators=(",", ":"))
         if len(text) >= MAX_BYTES:
