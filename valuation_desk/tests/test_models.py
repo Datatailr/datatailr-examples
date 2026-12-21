@@ -85,6 +85,18 @@ def test_same_assumptions_write_nothing_and_return_the_newest_as_it_is(registry,
     assert store.get_text(FOLDER + "v0001.json") == before
 
 
+def test_a_recalculation_reads_one_version_file_when_the_newest_matches(registry, store, monkeypatch):
+    for wacc in (0.09, 0.11, 0.12, 0.13):
+        registry.publish("CAT base", "CAT", replace(BASE, wacc=wacc), CO, "", "ana")
+    registry.publish("CAT base", "CAT", BASE, CO, "", "ana")
+    assert len(registry.versions("CAT base")) == 5
+    reads = []
+    original = store.get_text
+    monkeypatch.setattr(store, "get_text", lambda name: reads.append(name) or original(name))
+    assert registry.publish("CAT base", "CAT", BASE, CO, "", "ana").version == 5
+    assert reads == [FOLDER + "v0005.json"]
+
+
 def test_going_back_to_old_assumptions_returns_the_old_version(registry):
     registry.publish("CAT base", "CAT", BASE, CO, "", "ana")
     registry.publish("CAT base", "CAT", replace(BASE, wacc=0.09), CO, "", "ana")

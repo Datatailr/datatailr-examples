@@ -95,7 +95,10 @@ class SecClient:
         return self._built_in[ticker]
 
     def company_facts(self, ticker: str) -> dict:
-        """Return the company facts of a ticker, from the cache when the copy is fresh."""
+        """Return the company facts of a ticker, from the cache when the copy is fresh.
+
+        The returned dictionary is shared. Do not change it.
+        """
         ticker = clean_ticker(ticker)
         try:
             return self._cached(self._facts_name(ticker),

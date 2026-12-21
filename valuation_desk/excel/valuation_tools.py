@@ -1,5 +1,7 @@
 """The Valuation Desk add-in. Each Excel function calls the function of the same name in desk.py."""
 
+from typing import Callable
+
 from datatailr.excel import Addin
 
 from valuation_desk.common import desk
@@ -7,20 +9,37 @@ from valuation_desk.common import desk
 addin = Addin("Valuation", "Company valuation from SEC filings")
 
 
+def _text(call: Callable[[], str]) -> str:
+    """Return the text of the call. A ValueError becomes its sentence, so the cell shows it."""
+    try:
+        return call()
+    except ValueError as error:
+        return str(error)
+
+
+def _table(call: Callable[[], object]) -> list:
+    """Return the table of the call. A single value becomes one cell and an error its sentence."""
+    try:
+        result = call()
+    except ValueError as error:
+        return [[str(error)]]
+    return result if isinstance(result, list) else [[result]]
+
+
 @addin.expose(
     description="Fiscal years of a company: revenue, EBIT, D&A, capex, tax rate and net income",
     help="ticker: the stock symbol, for example CAT. years: how many fiscal years to show, for example 6.",
 )
 def financials(ticker: str, years: float) -> list:
-    return desk.financials(ticker, years)
+    return _table(lambda: desk.financials(ticker, years))
 
 
 @addin.expose(
     description="Snapshot close price of a share in USD",
     help="ticker: the stock symbol, for example CAT.",
 )
-def price(ticker: str) -> float:
-    return desk.price(ticker)
+def price(ticker: str) -> list:
+    return _table(lambda: desk.price(ticker))
 
 
 @addin.expose(
@@ -28,7 +47,7 @@ def price(ticker: str) -> float:
     help="This function has no parameter. Example: =VALUATION.PRICEDATE().",
 )
 def price_date() -> str:
-    return desk.price_date()
+    return _text(lambda: desk.price_date())
 
 
 @addin.expose(
@@ -36,7 +55,7 @@ def price_date() -> str:
     help="ticker: the stock symbol, for example CAT. The result is text such as 2026-12-21T09:30:00Z.",
 )
 def facts_date(ticker: str) -> str:
-    return desk.facts_date(ticker)
+    return _text(lambda: desk.facts_date(ticker))
 
 
 @addin.expose(
@@ -44,7 +63,7 @@ def facts_date(ticker: str) -> str:
     help="ticker: the stock symbol, for example CAT.",
 )
 def base_assumptions(ticker: str) -> list:
-    return desk.base_assumptions(ticker)
+    return _table(lambda: desk.base_assumptions(ticker))
 
 
 @addin.expose(
@@ -52,15 +71,15 @@ def base_assumptions(ticker: str) -> list:
     help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C12.",
 )
 def dcf_table(ticker: str, assumptions: list) -> list:
-    return desk.dcf_table(ticker, assumptions)
+    return _table(lambda: desk.dcf_table(ticker, assumptions))
 
 
 @addin.expose(
     description="DCF value per share in USD",
     help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C12.",
 )
-def dcf_value(ticker: str, assumptions: list) -> float:
-    return desk.dcf_value(ticker, assumptions)
+def dcf_value(ticker: str, assumptions: list) -> list:
+    return _table(lambda: desk.dcf_value(ticker, assumptions))
 
 
 @addin.expose(
@@ -68,7 +87,7 @@ def dcf_value(ticker: str, assumptions: list) -> float:
     help="ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. waccs: a range of discount rates, for example E4:E8. growths: a range of terminal growth rates, for example F3:J3. A cell stays empty when its WACC is not above its growth rate.",
 )
 def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) -> list:
-    return desk.dcf_sensitivity(ticker, assumptions, waccs, growths)
+    return _table(lambda: desk.dcf_sensitivity(ticker, assumptions, waccs, growths))
 
 
 @addin.expose(
@@ -76,7 +95,7 @@ def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) 
     help="ticker: the stock symbol, for example CAT. peers: a range of peer symbols, for example L4:L7.",
 )
 def comps_table(ticker: str, peers: list) -> list:
-    return desk.comps_table(ticker, peers)
+    return _table(lambda: desk.comps_table(ticker, peers))
 
 
 @addin.expose(
@@ -84,7 +103,7 @@ def comps_table(ticker: str, peers: list) -> list:
     help="name: the model name, for example CAT base. ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. note: a short comment, for example Higher WACC.",
 )
 def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
-    return desk.publish_model(name, ticker, assumptions, note)
+    return _text(lambda: desk.publish_model(name, ticker, assumptions, note))
 
 
 @addin.expose(
@@ -92,7 +111,7 @@ def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
     help="name: the model name, for example CAT base.",
 )
 def model_versions(name: str) -> list:
-    return desk.model_versions(name)
+    return _table(lambda: desk.model_versions(name))
 
 
 @addin.expose(
@@ -100,15 +119,15 @@ def model_versions(name: str) -> list:
     help="name: the model name, for example CAT base. version: the version number, for example 1. Use 0 for the newest.",
 )
 def model_assumptions(name: str, version: float) -> list:
-    return desk.model_assumptions(name, version)
+    return _table(lambda: desk.model_assumptions(name, version))
 
 
 @addin.expose(
     description="Value per share that one published version stored at its publish",
     help="name: the model name, for example CAT base. version: the version number, for example 1. Use 0 for the newest.",
 )
-def model_value(name: str, version: float) -> float:
-    return desk.model_value(name, version)
+def model_value(name: str, version: float) -> list:
+    return _table(lambda: desk.model_value(name, version))
 
 
 @addin.expose(
@@ -116,7 +135,7 @@ def model_value(name: str, version: float) -> float:
     help="This function has no parameter. Example: =VALUATION.ENGINEVERSION().",
 )
 def engine_version() -> str:
-    return desk.engine_version()
+    return _text(lambda: desk.engine_version())
 
 
 def main(port=8080, ws_port=8000):

@@ -158,10 +158,72 @@ def test_the_addin_passes_the_platform_type_check():
     validate_excel_addin_annotations(valuation_tools.__file__)
 
 
-def test_an_exposed_wrapper_gives_the_same_number():
+def test_an_exposed_wrapper_gives_the_same_number_in_one_cell():
     rows = tools.base_assumptions("CAT")
-    assert valuation_tools.dcf_value("test-id", ticker="CAT", assumptions=rows) == \
-        pytest.approx(tools.dcf_value("CAT", rows))
+    result = valuation_tools.dcf_value("test-id", ticker="CAT", assumptions=rows)
+    assert len(result) == 1 and len(result[0]) == 1
+    assert result[0][0] == pytest.approx(tools.dcf_value("CAT", rows))
+
+
+def test_an_error_reaches_the_cell_as_the_sentence_of_the_desk():
+    rows = tools.base_assumptions("CAT")
+    with pytest.raises(ValueError) as raised:
+        tools.dcf_value("ZZZZ", rows)
+    sentence = str(raised.value)
+    assert valuation_tools.dcf_value("test-id", ticker="ZZZZ", assumptions=rows) == [[sentence]]
+    assert valuation_tools.financials("test-id", ticker="ZZZZ", years=3.0)[0][0].endswith(".")
+    assert len(valuation_tools.financials("test-id", ticker="ZZZZ", years=3.0)) == 1
+
+
+def test_an_empty_model_name_gives_the_sentence_as_text():
+    result = valuation_tools.publish_model("test-id", name="  ", ticker="CAT",
+                                           assumptions=tools.base_assumptions("CAT"), note="")
+    assert result == "Type a name for the model."
+
+
+def test_a_text_function_gives_the_sentence_as_text():
+    result = valuation_tools.facts_date("test-id", ticker="ZZZZ")
+    assert isinstance(result, str) and result.endswith(".")
+    assert valuation_tools.facts_date("test-id", ticker="  ") == "Type a ticker."
+
+
+def test_a_price_error_is_one_cell_with_a_sentence():
+    result = valuation_tools.price("test-id", ticker="ZZZZ")
+    assert len(result) == 1 and len(result[0]) == 1
+    assert isinstance(result[0][0], str) and result[0][0].endswith(".")
+
+
+def test_a_price_is_one_cell_with_the_number():
+    assert valuation_tools.price("test-id", ticker="CAT") == [[571.11]]
+
+
+def test_an_error_that_is_not_a_value_error_still_propagates(monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("defect")
+
+    monkeypatch.setattr(tools, "price", broken)
+    monkeypatch.setattr(tools, "price_date", broken)
+    with pytest.raises(RuntimeError):
+        valuation_tools.price("test-id", ticker="CAT")
+    with pytest.raises(RuntimeError):
+        valuation_tools.price_date("test-id")
+
+
+def test_a_table_that_is_not_a_list_is_wrapped():
+    assert valuation_tools._table(lambda: 7.5) == [[7.5]]
+    assert valuation_tools._table(lambda: [["a", 1]]) == [["a", 1]]
+    assert valuation_tools._text(lambda: "x") == "x"
+
+
+def test_the_functions_that_returned_a_number_are_annotated_list():
+    tree = ast.parse(Path(valuation_tools.__file__).read_text())
+    returns = {node.name: ast.unparse(node.returns) for node in tree.body
+               if isinstance(node, ast.FunctionDef) and node.returns is not None}
+    for name in ("price", "dcf_value", "model_value"):
+        assert returns[name] == "list", name
+    assert "float" not in returns.values()
+    for name in ("price_date", "publish_model", "engine_version", "facts_date"):
+        assert returns[name] == "str", name
 
 
 def test_a_model_name_typed_as_a_number_is_text():
@@ -271,6 +333,12 @@ def test_a_missing_note_is_stored_as_empty_text():
     assert tools.model_versions("CAT base")[1][4] == ""
 
 
+def test_a_year_count_that_is_not_whole_is_refused():
+    with pytest.raises(ValueError, match="^The number of years must be a whole number.$"):
+        tools.financials("CAT", 2.5)
+    assert len(tools.financials("CAT", 3.0)) == 4
+
+
 def test_years_below_one_are_refused():
     for years in (0, 0.5, -3):
         with pytest.raises(ValueError, match="^The number of years must be 1 or more.$"):
@@ -303,7 +371,7 @@ def test_the_exposed_wrappers_take_the_floats_that_excel_sends():
     tools.publish_model("CAT base", "CAT", tools.base_assumptions("CAT"), "")
     assert len(valuation_tools.financials("test-id", ticker="CAT", years=6.0)) == 7
     assert valuation_tools.model_value("test-id", name="CAT base", version=1.0) == \
-        pytest.approx(tools.model_value("CAT base", 1))
+        [[pytest.approx(tools.model_value("CAT base", 1))]]
     assert valuation_tools.model_assumptions("test-id", name="CAT base", version=0.0) == \
         tools.model_assumptions("CAT base", 1)
 

@@ -62,7 +62,9 @@ class ModelRegistry:
         ticker = ticker.strip().upper()
         value_per_share = run_dcf(inputs, assumptions).value_per_share
 
-        for existing in reversed(self.versions(name)):
+        # Newest first, one file at a time. An unchanged recalculation then costs one read.
+        for number in sorted(self._numbers(name), reverse=True):
+            existing = self._load(self._path(name, number))
             if (existing.ticker == ticker
                     and assumptions_from_record(existing.assumptions) == assumptions
                     and inputs_from_record(existing.inputs) == inputs):

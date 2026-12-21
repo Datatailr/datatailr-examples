@@ -154,6 +154,8 @@ def financials(ticker: str, years: float) -> list:
     count = _number(years, "The number of years")
     if count < 1:
         raise ValueError("The number of years must be 1 or more.")
+    if count != int(count):
+        raise ValueError("The number of years must be a whole number.")
     history = annual_history(_sec_client().company_facts(ticker), int(count))
     rows = [list(FINANCIALS_HEADER)]
     for fy in history:
