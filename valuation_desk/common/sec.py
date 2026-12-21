@@ -91,7 +91,8 @@ class SecClient:
             self._built_in = json.loads(BUILT_IN_TICKERS.read_text(encoding="utf-8"))
         if ticker not in self._built_in:
             raise ValueError(
-                f"SEC is not reachable and {ticker} is not in the built-in company list.")
+                f"{ticker} is not in the built-in company list, and the SEC company list is not "
+                "available. Ask an administrator to set the SEC contact of the add-in.")
         return self._built_in[ticker]
 
     def company_facts(self, ticker: str) -> dict:

@@ -133,7 +133,9 @@ def test_built_in_list_is_loaded_once(client, sec, monkeypatch):
 def test_ticker_missing_from_every_list(client, sec):
     _list_down(client)
     with pytest.raises(ValueError,
-                       match="SEC is not reachable and ZZZZ is not in the built-in company list."):
+                       match="ZZZZ is not in the built-in company list, and the SEC company list is "
+                             "not available. Ask an administrator to set the SEC contact of "
+                             "the add-in."):
         client.cik("zzzz")
 
 

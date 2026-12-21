@@ -50,7 +50,7 @@ Each formula starts with `VALUATION.`. This prefix comes from the name of the `A
 | `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` | A grid of values per share for each WACC and each terminal growth rate. A cell stays empty when its WACC is not above its growth rate |
 | `=VALUATION.COMPSTABLE("CAT",L4:L7)` | The multiples of each peer and the implied value per share |
 | `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` | The name and number of the version, such as `CAT base v1` |
-| `=VALUATION.MODELVERSIONS("CAT base")` | One row for each version: number, author, time, engine and note |
+| `=VALUATION.MODELVERSIONS("CAT base")` | One row for each version: number, author, time, engine and note. The name can also be the publish cell |
 | `=VALUATION.MODELASSUMPTIONS("CAT base",1)` | The assumptions of version 1 as key and value rows |
 | `=VALUATION.MODELVALUE("CAT base",1)` | The value per share that version 1 stored at its publish |
 | `=VALUATION.ENGINEVERSION()` | The version of the valuation code |
@@ -69,7 +69,7 @@ Each formula below spills. This means that Excel writes the result into the cell
 4. For the sensitivity grid, put WACC rates in E4:E8 and growth rates in F3:J3. Then type `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` in F4. It fills F4:J8.
 5. For comps, type the four peers in L4:L7. They are Cummins (`CMI`), Oshkosh (`OSK`), Terex (`TEX`) and AGCO (`AGCO`). Then type `=VALUATION.COMPSTABLE("CAT",L4:L7)` in M3. It fills M3:S11.
 6. To publish, type `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` in B28. The cell shows `CAT base v1`.
-7. To list the versions, type `=VALUATION.MODELVERSIONS("CAT base")` in B31. The result has five columns, from B to F, and one row for each version under a header row. With one version, it fills B31:F32.
+7. To list the versions, type `=VALUATION.MODELVERSIONS(B28)` in B31. The reference to the publish cell makes Excel refresh the list after each publish. The result has five columns, from B to F, and one row for each version under a header row. With one version, it fills B31:F32.
 8. To load version 1, type `=VALUATION.MODELASSUMPTIONS("CAT base",1)` in H31. It fills H31:I39. Type `=VALUATION.MODELVALUE("CAT base",1)` in K31 to see its value per share.
 
 ## How to deploy
@@ -134,6 +134,8 @@ The data is SEC EDGAR `companyfacts`, which is public. The desk reads a list of 
 
 - Capital expenditure is the money that a company spends on equipment and buildings. A bank reports none in its SEC tags. So every DCF function gives a sentence and no value for a bank.
 - Insurers do not fit a DCF either. The desk can still give a value for one, so check the result.
+- Without `VALUATION_DESK_SEC_CONTACT`, the add-in on the cluster knows only the eleven built-in companies. The SEC company list refuses requests that have no contact.
+- The starting tax rate of `BASEASSUMPTIONS` comes from the newest year with a pretax profit and stays between 0 and 35 percent. With no such year, it is 21 percent.
 - Operating income is the profit before interest and tax. If a company has no operating income in its SEC tags, `BASEASSUMPTIONS` gives a sentence. The banker can then type the assumptions.
 - If the target company has no debt tag, the desk uses zero debt. For a company with debt, that value per share is too high.
 - The filings of Deere and PACCAR mix a machinery business with a large lending business. They report no operating income in the standard SEC tags. Their large lending debt is not in the debt tags. So a DCF with typed assumptions uses zero debt and gives a value that is too high. For this reason, the demo peers are Cummins, Oshkosh, Terex and AGCO.

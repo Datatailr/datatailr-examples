@@ -1,8 +1,11 @@
 """Tests for the annual history and the DCF inputs that come from SEC company facts."""
 
+from datetime import date
+
 import pytest
 
 from valuation_desk.common.fundamentals import (
+    FiscalYear,
     annual_history,
     derive_assumptions,
     latest_inputs,
@@ -194,3 +197,53 @@ def test_no_year_with_revenue_gives_a_sentence():
     with pytest.raises(ValueError, match="^XYZ has no fiscal year with revenue above zero, so the "
                                          "desk cannot derive the assumptions.$"):
         derive_assumptions("XYZ", annual_history(facts))
+
+
+def _year(year: int, pretax: float | None, tax: float | None, **changes) -> FiscalYear:
+    values = dict(year=year, end=date(year, 12, 31), revenue=1_000.0, ebit=150.0, d_and_a=40.0,
+                  capex=50.0, tax=tax, pretax=pretax, net_income=None, cash=None, debt=None)
+    values.update(changes)
+    return FiscalYear(**values)
+
+
+def test_a_loss_year_does_not_make_the_tax_rate_negative():
+    history = [_year(2023, 100.0, 20.0), _year(2024, 120.0, 30.0), _year(2025, -50.0, 8.0)]
+    a = derive_assumptions("XYZ", history)
+    assert a.tax_rate == pytest.approx(0.25)
+
+
+def test_a_history_with_only_loss_years_gets_the_default_tax_rate():
+    history = [_year(2024, -20.0, 3.0), _year(2025, -50.0, 8.0)]
+    assert derive_assumptions("XYZ", history).tax_rate == 0.21
+
+
+def test_a_year_without_a_reported_tax_is_not_used_for_the_tax_rate():
+    history = [_year(2024, 100.0, 30.0), _year(2025, 100.0, None)]
+    assert derive_assumptions("XYZ", history).tax_rate == pytest.approx(0.30)
+
+
+def test_a_tax_rate_above_the_limit_is_limited():
+    assert derive_assumptions("XYZ", [_year(2025, 100.0, 60.0)]).tax_rate == 0.35
+
+
+def test_a_tax_benefit_in_a_profitable_year_gives_a_tax_rate_of_zero():
+    assert derive_assumptions("XYZ", [_year(2025, 100.0, -5.0)]).tax_rate == 0.0
+
+
+def test_derived_assumptions_that_the_range_check_refuses_raise_a_sentence():
+    history = [_year(2025, 100.0, 20.0, ebit=-2_000.0)]
+    with pytest.raises(
+        ValueError,
+        match="The history of XYZ gives no usable starting assumptions. "
+              "Type the assumptions in the range.",
+    ):
+        derive_assumptions("XYZ", history)
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("cat", 0.2398), ("cmi", 0.2538), ("aapl", 0.1699), ("msft", 0.1940), ("nvda", 0.1512),
+])
+def test_the_tax_rates_of_the_fixture_companies_do_not_change(request, name, expected):
+    facts = request.getfixturevalue(name)
+    a = derive_assumptions(name.upper(), annual_history(facts))
+    assert a.tax_rate == pytest.approx(expected, abs=0.00005)

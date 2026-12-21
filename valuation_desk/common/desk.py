@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -295,9 +296,22 @@ def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
 
 
 def model_versions(name: str) -> list:
-    """Return a header row and one row for each published version, oldest first."""
+    """Return a header row and one row for each published version, oldest first.
+
+    The name can also be the text that a publish returns, such as "CAT base v2". A formula that
+    refers to the publish cell then recalculates after each publish. If no model has the exact name
+    and the name ends with a space, the letter v and digits, the function tries the name without
+    that ending. An unknown name gives the header only.
+    """
     rows = [list(VERSIONS_HEADER)]
-    for v in _model_registry().versions(_name(name)):
+    registry = _model_registry()
+    text = _name(name)
+    versions = registry.versions(text)
+    if not versions:
+        stripped = re.sub(r" v\d+$", "", text)
+        if stripped != text:
+            versions = registry.versions(stripped)
+    for v in versions:
         rows.append([v.version, v.author, v.created_at, v.engine, v.note])
     return rows
 

@@ -18,12 +18,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from valuation_desk.common.dcf import Assumptions, Inputs
+from valuation_desk.common.dcf import Assumptions, Inputs, check_assumptions
 
 ANNUAL_FORMS = ("10-K", "10-K/A")
 MIN_YEAR_DAYS = 350  # A 52 week year has 364 days and a 53 week year has 371 days.
 MAX_YEAR_DAYS = 380
 DEFAULT_TAX_RATE = 0.21
+MAX_TAX_RATE = 0.35
 GROWTH_YEARS = 3
 MAX_GROWTH = 0.15
 SHARES_TAG = "EntityCommonStockSharesOutstanding"
@@ -171,8 +172,10 @@ def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
     Growth is the revenue growth per year over the last three years, limited to 0 to 15 percent.
     If the history is shorter, the oldest year is the start. With one year, the growth is 0.
     The margin, D&A share and capex share come from the newest year. A missing D&A counts as 0.
-    The tax rate is tax divided by pretax income. It is 21 percent when the pretax income is
-    missing or not positive. The other values are common defaults. A year with revenue that is not
+    The tax rate is tax divided by pretax income of the newest year with pretax income above zero
+    and a reported tax. It is limited to 0 to 35 percent. It is 21 percent when no year has both.
+    The function raises a sentence if a derived value is outside the range that the DCF accepts.
+    The other values are common defaults. A year with revenue that is not
     above zero is skipped.
     """
     history = [fy for fy in history if fy.revenue > 0]
@@ -192,11 +195,8 @@ def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
     if periods > 0 and start.revenue > 0:
         growth = (newest.revenue / start.revenue) ** (1 / periods) - 1
     growth = min(max(growth, 0.0), MAX_GROWTH)
-    if newest.pretax is not None and newest.pretax > 0 and newest.tax is not None:
-        tax_rate = newest.tax / newest.pretax
-    else:
-        tax_rate = DEFAULT_TAX_RATE
-    return Assumptions(
+    tax_rate = _tax_rate(history)
+    assumptions = Assumptions(
         revenue_growth=growth,
         ebit_margin=newest.ebit / newest.revenue,
         tax_rate=tax_rate,
@@ -207,6 +207,24 @@ def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
         terminal_growth=0.025,
         years=5,
     )
+    try:
+        check_assumptions(assumptions)
+    except ValueError:
+        raise ValueError(f"The history of {ticker} gives no usable starting assumptions. "
+                         "Type the assumptions in the range.") from None
+    return assumptions
+
+
+def _tax_rate(history: list[FiscalYear]) -> float:
+    """Return the starting tax rate: tax divided by pretax income of the newest profitable year.
+
+    A year counts only when its pretax income is above zero and its tax is reported. The rate is
+    limited to 0 to 35 percent. If no year counts, it is 21 percent.
+    """
+    for fy in reversed(history):
+        if fy.pretax is not None and fy.pretax > 0 and fy.tax is not None:
+            return min(max(fy.tax / fy.pretax, 0.0), MAX_TAX_RATE)
+    return DEFAULT_TAX_RATE
 
 
 def _units(facts: dict, taxonomy: str, tag: str, unit: str = "USD") -> list[dict]:

@@ -413,3 +413,38 @@ def test_an_empty_ticker_cell_gets_a_plain_sentence():
             call()
     with pytest.raises(ValueError, match="^CAT/X is not a ticker.$"):
         tools.dcf_value("CAT/X", rows)
+
+
+def test_versions_accept_the_text_that_a_publish_returns(monkeypatch):
+    monkeypatch.setenv("DATATAILR_USER", "ana")
+    rows = tools.base_assumptions("CAT")
+    tools.publish_model("CAT base", "CAT", rows, "first")
+    changed = [[key, 0.09 if key == "wacc" else value] for key, value in rows]
+    assert tools.publish_model("CAT base", "CAT", changed, "second") == "CAT base v2"
+    assert len(tools.model_versions("CAT base")) == 3
+    assert tools.model_versions("CAT base v2") == tools.model_versions("CAT base")
+
+
+def test_a_model_that_is_really_named_with_a_version_ending_lists_its_own_versions(monkeypatch):
+    monkeypatch.setenv("DATATAILR_USER", "ana")
+    rows = tools.base_assumptions("CAT")
+    tools.publish_model("Plan", "CAT", rows, "first")
+    tools.publish_model("Plan v2", "CAT", rows, "own")
+    assert tools.model_versions("Plan v2")[1][4] == "own"
+    assert len(tools.model_versions("Plan v2")) == 2
+
+
+def test_versions_of_an_unknown_name_or_a_sentence_give_the_header_only():
+    header = [["Version", "Author", "Published (UTC)", "Engine", "Note"]]
+    assert tools.model_versions("nothing v3") == header
+    assert tools.model_versions("ZZZZ is not in the built-in company list, and the SEC company "
+                                "list is not available. Ask an administrator to set the SEC "
+                                "contact of the add-in.") == header
+
+
+def test_the_version_ending_rule_does_not_apply_to_the_other_model_functions(monkeypatch):
+    monkeypatch.setenv("DATATAILR_USER", "ana")
+    rows = tools.base_assumptions("CAT")
+    tools.publish_model("CAT base", "CAT", rows, "first")
+    with pytest.raises(ValueError, match="There is no model named CAT base v1."):
+        tools.model_value("CAT base v1", 0)

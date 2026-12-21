@@ -108,7 +108,7 @@ def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
 
 @addin.expose(
     description="Every published version of a model",
-    help="name: the model name, for example CAT base.",
+    help="name: the model name, for example CAT base. It can also be the cell with the publish formula.",
 )
 def model_versions(name: str) -> list:
     return _table(lambda: desk.model_versions(name))
