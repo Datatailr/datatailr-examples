@@ -80,6 +80,22 @@ def _model_registry() -> ModelRegistry:
     return _registry
 
 
+def _name(value: Any) -> str:
+    """Return a model name as text. A number such as 2025.0 becomes 2025 and None becomes empty."""
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()
+
+
+def _number(value: Any, label: str) -> float:
+    """Return a cell as a number, or raise a sentence that names the cell."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a number.")
+    return value
+
+
 def _ticker(value: Any) -> str:
     return str(value).strip().upper()
 
@@ -113,7 +129,7 @@ def _inputs(ticker: str) -> Inputs:
 def financials(ticker: str, years: int) -> list:
     """Return a header row and one row for each fiscal year, oldest first."""
     ticker = _ticker(ticker)
-    history = annual_history(_sec_client().company_facts(ticker), int(years))
+    history = annual_history(_sec_client().company_facts(ticker), int(_number(years, "The number of years")))
     rows = [list(FINANCIALS_HEADER)]
     for fy in history:
         usable = fy.tax is not None and fy.pretax is not None and fy.pretax > 0
@@ -164,8 +180,8 @@ def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) 
     """
     inputs = _inputs(_ticker(ticker))
     base = assumptions_from_rows(_as_rows(assumptions))
-    wacc_values = [float(w) for w in _cells(waccs)]
-    growth_values = [float(g) for g in _cells(growths)]
+    wacc_values = [float(_number(w, "Each WACC")) for w in _cells(waccs)]
+    growth_values = [float(_number(g, "Each growth rate")) for g in _cells(growths)]
     grid = []
     for wacc in wacc_values:
         row: list = []
@@ -209,7 +225,7 @@ def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
     """Publish the assumptions as a new version of a named model and return its name and version."""
     ticker = _ticker(ticker)
     parsed = assumptions_from_rows(_as_rows(assumptions))
-    version = _model_registry().publish(name, ticker, parsed, _inputs(ticker), str(note),
+    version = _model_registry().publish(_name(name), ticker, parsed, _inputs(ticker), str(note),
                                         os.environ.get("DATATAILR_USER", "unknown"))
     return f"{version.name} v{version.version}"
 
@@ -217,20 +233,20 @@ def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
 def model_versions(name: str) -> list:
     """Return a header row and one row for each published version, oldest first."""
     rows = [list(VERSIONS_HEADER)]
-    for v in _model_registry().versions(name):
+    for v in _model_registry().versions(_name(name)):
         rows.append([v.version, v.author, v.created_at, v.engine, v.note])
     return rows
 
 
 def model_assumptions(name: str, version: int) -> list:
     """Return the key and value rows of one version. Version 0 is the newest."""
-    record = _model_registry().get(name, int(version))
+    record = _model_registry().get(_name(name), int(_number(version, "The version")))
     return assumptions_to_rows(Assumptions(**record.assumptions))
 
 
 def model_value(name: str, version: int) -> float:
     """Return the value per share of one version, from the inputs that were saved with it."""
-    record = _model_registry().get(name, int(version))
+    record = _model_registry().get(_name(name), int(_number(version, "The version")))
     return run_dcf(Inputs(**record.inputs), Assumptions(**record.assumptions)).value_per_share
 
 

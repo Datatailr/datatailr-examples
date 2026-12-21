@@ -161,3 +161,32 @@ def test_an_exposed_wrapper_gives_the_same_number():
     rows = tools.base_assumptions("CAT")
     assert valuation_tools.dcf_value("test-id", ticker="CAT", assumptions=rows) == \
         pytest.approx(tools.dcf_value("CAT", rows))
+
+
+def test_a_model_name_typed_as_a_number_is_text():
+    assert tools.model_versions(2025.0) == [["Version", "Author", "Published (UTC)", "Engine",
+                                             "Note"]]
+    rows = tools.base_assumptions("CAT")
+    assert tools.publish_model(2025.0, "CAT", rows, "first") == "2025 v1"
+    assert tools.model_versions("2025")[1][0] == 1
+
+
+def test_an_empty_model_name_gets_a_plain_sentence():
+    with pytest.raises(ValueError, match="Type a name for the model."):
+        tools.model_versions(None)
+
+
+def test_a_bad_number_cell_gets_a_plain_sentence():
+    rows = tools.base_assumptions("CAT")
+    with pytest.raises(ValueError, match="The number of years must be a number."):
+        tools.financials("CAT", "five")
+    with pytest.raises(ValueError, match="The version must be a number."):
+        tools.model_value("CAT base", "one")
+    with pytest.raises(ValueError, match="The version must be a number."):
+        tools.model_assumptions("CAT base", None)
+    with pytest.raises(ValueError, match="Each WACC must be a number."):
+        tools.dcf_sensitivity("CAT", rows, [0.08, "high"], [0.02])
+    with pytest.raises(ValueError, match="Each growth rate must be a number."):
+        tools.dcf_sensitivity("CAT", rows, [0.08], ["low"])
+    with pytest.raises(ValueError, match="The number of years must be a number."):
+        tools.financials("CAT", True)
