@@ -1,11 +1,12 @@
 """Tests for the SEC client. No test uses the network."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
-from valuation_desk.common.sec import SecClient
+from valuation_desk.common.sec import SecClient, clean_ticker
 from valuation_desk.tests.conftest import FakeResponse
 from valuation_desk.common.store import MemoryStore
 
@@ -168,3 +169,99 @@ def test_unknown_company_facts_are_not_cached(client, sec, store, calls):
     with pytest.raises(ValueError, match="SEC has no filing data for CAT."):
         client.company_facts("CAT")
     assert not store.exists("valuation-desk/dev/sec/facts/CAT.json")
+
+
+def _count_reads(store, monkeypatch) -> list[str]:
+    """Record the name of each store read."""
+    reads: list[str] = []
+    original = store.get_text
+    monkeypatch.setattr(store, "get_text", lambda name: reads.append(name) or original(name))
+    return reads
+
+
+def test_memory_serves_a_second_call_without_a_read_or_a_request(client, store, sec, clock,
+                                                                 monkeypatch):
+    first = client.company_facts("CAT")
+    reads = _count_reads(store, monkeypatch)
+    clock.advance(seconds=9 * 60)
+    assert client.company_facts(" cat ") is first
+    assert client.cik("CAT") == "0000018230"
+    assert reads == [] and len(sec.urls) == 2
+
+
+def test_memory_expires_after_its_window(client, store, sec, clock, monkeypatch):
+    client.company_facts("CAT")
+    reads = _count_reads(store, monkeypatch)
+    clock.advance(seconds=11 * 60)
+    client.company_facts("CAT")
+    assert reads == ["valuation-desk/dev/sec/facts/CAT.json"]
+    assert len(sec.urls) == 2  # the copy in the store is still fresh
+
+
+def test_memory_window_is_a_constructor_argument(store, sec, clock, sleeps, monkeypatch):
+    client = SecClient(store, get=sec.get, clock=clock, sleep=sleeps, memory_minutes=0)
+    client.company_facts("CAT")
+    reads = _count_reads(store, monkeypatch)
+    clock.advance(seconds=1)
+    client.company_facts("CAT")
+    assert reads == ["valuation-desk/dev/sec/facts/CAT.json"]
+
+
+def test_a_stale_copy_after_a_failure_is_served_from_memory(client, sec, clock, break_network):
+    first = client.company_facts("CAT")
+    clock.advance(hours=25)
+    break_network()
+    assert client.company_facts("CAT") == first
+    requests_so_far = len(sec.urls)
+    clock.advance(seconds=5 * 60)
+    assert client.company_facts("CAT") == first
+    assert client.cik("CAT") == "0000018230"
+    assert len(sec.urls) == requests_so_far
+    clock.advance(seconds=6 * 60)
+    client.company_facts("CAT")
+    assert len(sec.urls) > requests_so_far
+
+
+def test_requests_time_out_after_ten_seconds(store, clock, sleeps):
+    timeouts = []
+
+    def get(url, headers=None, timeout=None):
+        timeouts.append(timeout)
+        return FakeResponse(200, {"0": {"cik_str": 18230, "ticker": "CAT", "title": "C"}})
+
+    SecClient(store, get=get, clock=clock, sleep=sleeps).cik("CAT")
+    assert timeouts == [10]
+
+
+def test_the_download_time_comes_from_the_same_data(client, store, clock):
+    assert client.facts_fetched_at("CAT") is None
+    downloaded = clock()
+    client.company_facts("CAT")
+    clock.advance(hours=2)
+    assert client.facts_fetched_at(" cat ") == downloaded
+    assert client.facts_age_hours("CAT") == pytest.approx(2)
+    fresh = SecClient(store, clock=clock)
+    assert fresh.facts_fetched_at("CAT") == downloaded
+
+
+@pytest.mark.parametrize("text,ticker", [(" cat ", "CAT"), ("brk.b", "BRK.B"), ("BF-B", "BF-B"),
+                                         ("ABCDEFGHIJ", "ABCDEFGHIJ"), ("7203", "7203")])
+def test_a_ticker_is_cleaned(text, ticker):
+    assert clean_ticker(text) == ticker
+
+
+@pytest.mark.parametrize("text", ["CAT/../x", "ABCDEFGHIJK", "C A T", "CAT$", "ÇAT"])
+def test_a_text_that_is_not_a_ticker_is_refused(client, store, text):
+    with pytest.raises(ValueError, match=f"^{re.escape(text.strip())} is not a ticker.$"):
+        client.company_facts(text)
+    with pytest.raises(ValueError, match="is not a ticker."):
+        client.cik(text)
+    assert store.list("valuation-desk/") == []
+
+
+@pytest.mark.parametrize("text", ["", "   ", None])
+def test_an_empty_ticker_is_refused(client, text):
+    with pytest.raises(ValueError, match="^Type a ticker.$"):
+        clean_ticker(text)
+    with pytest.raises(ValueError, match="^Type a ticker.$"):
+        client.company_facts(text)
