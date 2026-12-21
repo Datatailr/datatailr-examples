@@ -30,13 +30,13 @@ The model version belongs to the assumptions. A banker publishes a named set of 
 
 Model versions live in blob storage. A new job version does not change them. A version stores its value per share at the publish. So `MODELVALUE` always shows that stored number, also after a change of the valuation code.
 
-The desk compares each publish with the versions of the name. Two publishes match when they have the same ticker, the same assumptions and the same SEC inputs. If any version of the name matches, the desk returns that version and writes nothing. This matters because Excel recalculates a formula many times.
+The desk compares each publish with the versions of the name. Two publishes match when they have the same ticker, the same assumptions and the same SEC inputs (revenue, net debt and shares). If any version of the name matches, the desk returns that version and writes nothing. This matters because Excel recalculates a formula many times.
 
 Each model version records its value per share, the author, the time, the version of the valuation code and a short note. The `ENGINEVERSION` function shows the version of the code.
 
 ## The Excel functions
 
-The add-in is named Valuation, so each formula starts with `VALUATION.`. Excel removes the underscores of the Python names. The Python function `dcf_value` becomes `VALUATION.DCFVALUE`. Money is in USD millions.
+Each formula starts with `VALUATION.`. This prefix comes from the name of the `Addin` object in the code, not from the job name. Excel removes the underscores of the Python names. The Python function `dcf_value` becomes `VALUATION.DCFVALUE`. Money is in USD millions. If a function fails, the cell shows one plain sentence that tells you what to fix.
 
 | Formula | What it returns |
 | --- | --- |
@@ -57,7 +57,7 @@ The add-in is named Valuation, so each formula starts with `VALUATION.`. Excel r
 
 For the two model functions that take a version, the number 0 means the newest version.
 
-The assumptions are a range of two columns, with a key and a value in each row. The nine keys are `revenue_growth`, `ebit_margin`, `tax_rate`, `da_pct`, `capex_pct`, `nwc_pct`, `wacc`, `terminal_growth` and `years`. Rates are fractions, so 0.10 means 10 percent. Each rate must be above -1 and below 1. The value of `years` must be a whole number from 1 to 50.
+The assumptions are a range of two columns, with a key and a value in each row. The nine keys are `revenue_growth`, `ebit_margin`, `tax_rate`, `da_pct`, `capex_pct`, `nwc_pct`, `wacc`, `terminal_growth` and `years`. Rates are fractions, so 0.10 means 10 percent. Each rate must be above -1 and below 1. The WACC must be above 0, and the tax rate must not be negative. The value of `years` must be a whole number from 1 to 50.
 
 ## A short example in a sheet
 
@@ -99,9 +99,12 @@ The first command deploys the job `Valuation Desk Tools`. The second command dow
 
 ## How to load the add-in in Excel
 
-1. Open the add-in from the Datatailr launcher, in the section Banking. The launcher gives you a manifest file. A manifest is a small file that tells Excel where the add-in lives.
-2. In Excel, open the Add-ins menu and choose Upload My Add-in. Select the manifest file.
-3. Keep the task pane of the add-in open while you work.
+Each user runs their own copy of the add-in. So the author of a model version is the Excel user who published it.
+
+1. In Datatailr, open the launcher and its Excel add-ins tab. Click "Valuation Desk Tools". A page opens and starts your own copy of the add-in. It shows "EXCEL ADDIN READY" when the copy runs.
+2. The page gives an add-in file for Excel on the web. The file needs an add-in token, which is a key that lets Excel call your copy. If the page says that the browser has no add-in token, click "Issue a token and download". A new token revokes your previous one, so add-in files that you downloaded before stop working. If the browser has a token, click the "here" link for Excel Online.
+3. In Excel on the web, open Home, Add-ins, Advanced, then "Upload My Add-in". Select the file and click Upload.
+4. Type a formula. The functions also work while the task pane is closed. The task pane is the side panel of the add-in.
 
 ## The blob layout
 
@@ -130,7 +133,7 @@ Then follow the rollback steps in the Datatailr documentation. A rollback change
 The data is SEC EDGAR `companyfacts`, which is public. The desk reads a list of XBRL tags for each number. XBRL is the tagged format of the filings. The lists cover common US filers, not all of them.
 
 - Capital expenditure is the money that a company spends on equipment and buildings. A bank reports none in its SEC tags. So every DCF function gives a sentence and no value for a bank.
-- Banks and insurers do not fit a DCF, so the desk does not support them.
+- Insurers do not fit a DCF either. The desk can still give a value for one, so check the result.
 - Operating income is the profit before interest and tax. If a company has no operating income in its SEC tags, `BASEASSUMPTIONS` gives a sentence. The banker can then type the assumptions.
 - If the target company has no debt tag, the desk uses zero debt. For a company with debt, that value per share is too high.
 - The filings of Deere and PACCAR mix a machinery business with a large lending business. They report no operating income in the standard SEC tags. Their large lending debt is not in the debt tags. So a DCF with typed assumptions uses zero debt and gives a value that is too high. For this reason, the demo peers are Cummins, Oshkosh, Terex and AGCO.
@@ -139,7 +142,7 @@ The data is SEC EDGAR `companyfacts`, which is public. The desk reads a list of 
 - Prices come from a dated example file. If a peer has no price in the file, add the price to the file or remove the peer.
 - The value is as of the end of the last fiscal year. The desk counts the cash of each forecast year at the end of that year. The snapshot price has its own later date.
 - A company with two share classes can get too few shares. The desk reads one share count from the cover page of a filing.
-- Each model name must have one publish cell in each workbook. A publish formula publishes again when its assumptions change.
+- A publish cell is a cell with `PUBLISHMODEL`. Each model name must have one publish cell in each workbook. When its assumptions change, the cell publishes a new version, unless a version with the same content exists.
 - The SEC asks automated clients to name a contact. Without `VALUATION_DESK_SEC_CONTACT`, the SEC ticker list can refuse requests for a while. The add-in then uses a built-in list of eleven companies.
 - Two people who publish the same model name at the same second can collide. Blob storage has no way to create a file only if it is absent.
 
