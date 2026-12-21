@@ -1,29 +1,32 @@
 # Valuation Desk on Datatailr
 
-Valuation Desk is an Excel add-in that values a public company from its SEC filings. An add-in is a program that adds new functions to Excel. The functions build a DCF, a comps table and a sensitivity grid. A banker can then publish each set of assumptions as a numbered model version. A colleague can list the versions and load any of them.
+Valuation Desk is an Excel add-in that values a public company from its filings. An add-in is a program that adds new functions to Excel. The functions give a cash-flow valuation, a comparison with similar companies and a table of what-if values. A banker can publish each set of assumptions as a numbered model version. A colleague can list the versions and load any of them.
 
 This template is an example for learning. It is not investment advice.
 
-The add-in runs as one Datatailr job. A job is a program that Datatailr runs for you. The desk keeps its files in blob storage, which is the file store of Datatailr.
+The example company is Caterpillar. Its ticker, which is its short stock symbol, is `CAT`.
+
+The add-in runs as one Datatailr job. A job is a program that Datatailr runs for you. The desk keeps its files in blob storage. Blob storage is the file store of Datatailr.
 
 ## What the desk does
 
-A DCF, or discounted cash flow, values a company from the cash that it will earn in the future. By default, the desk forecasts five years of cash flow. It then discounts that cash to today with a rate called WACC, the weighted average cost of capital. The desk adds a terminal value, which is the worth of all the years after the forecast. It uses a steady growth rate for that.
+The filings come from the SEC, the US Securities and Exchange Commission. The SEC publishes them in a public database called EDGAR. The desk reads the numbers through a small client. The client keeps a cache, which is a saved copy of earlier downloads. Share prices come from a dated example file, because filings hold no prices.
 
-The sum of these parts is the enterprise value, which is the value of the whole business, with its debt. The desk subtracts net debt and divides by the number of shares. The result is the value per share.
+The first view is a DCF, which means discounted cash flow. A DCF values a company from the cash that it will earn in the future. By default, the desk forecasts five years of cash flow. It discounts that cash to today with a rate called WACC, the weighted average cost of capital. The desk adds a terminal value, which is the worth of all the years after the forecast. It uses a steady growth rate for that.
 
-Comps are a second view. The desk takes similar listed companies, which are the peers. For each peer it computes multiples. A multiple is a value divided by a number from the accounts, such as enterprise value divided by EBITDA. EBITDA is the profit before interest, tax, depreciation and amortization. The desk applies the peer multiples to your company and shows the low, median and high value per share.
+The sum of these parts is the enterprise value, which is the value of the whole business, with its debt. The desk subtracts net debt, which is debt minus cash. It then divides by the number of shares. The result is the value per share.
 
-The numbers come from SEC EDGAR, the public database of company filings. The desk reads them through a small client with a cache. Share prices come from a dated example file, because filings hold no prices.
+A sensitivity grid is a table of what-if values. It shows the value per share for several WACC rates and several growth rates.
+
+The second view is comps, which means comparable companies. The desk takes similar listed companies, which are the peers. For each peer it computes multiples. A multiple is a value divided by a number from the accounts, such as enterprise value divided by EBITDA. EBITDA is the profit before interest, tax, depreciation and amortization. The desk applies the peer multiples to your company. It shows the low, median and high value per share.
 
 ## The two kinds of version
 
-The desk has two separate kinds of version.
+The job version belongs to the code. Datatailr gives the add-in a new job version at each deploy. A job version holds the valuation code.
 
-1. The job version. Datatailr gives the add-in code a new job version at each deploy. A job version holds the valuation code.
-2. The model version. A banker publishes a named set of assumptions, such as "CAT base". Each publish gets the next number, so the name has versions 1, 2, 3 and so on.
+The model version belongs to the assumptions. A banker publishes a named set of assumptions, such as "CAT base". Each publish gets the next number, so the name has versions 1, 2, 3 and so on.
 
-Model versions live in blob storage. A new job version does not change them. Version 1 of "CAT base" gives the same value per share today as on the day that it was published.
+Model versions live in blob storage. A new job version does not change them. Version 1 of "CAT base" gives the same value per share today as on the day that the banker published it.
 
 If the same assumptions are published twice in a row, the desk keeps one version. This matters because Excel recalculates a formula many times.
 
@@ -35,14 +38,14 @@ The add-in is named Valuation, so each formula starts with `VALUATION.`. Excel r
 
 | Formula | What it returns |
 | --- | --- |
-| `=VALUATION.FINANCIALS("CAT",6)` | A header row, then one row for each of the last six fiscal years |
+| `=VALUATION.FINANCIALS("CAT",6)` | A header row, then one row for each of the last six fiscal years. A fiscal year is the 12 months that a company uses for its accounts |
 | `=VALUATION.PRICE("CAT")` | The snapshot close price |
 | `=VALUATION.PRICEDATE()` | The date of the price snapshot |
-| `=VALUATION.BASEASSUMPTIONS("CAT")` | Starting assumptions as key and value rows, derived from the history |
+| `=VALUATION.BASEASSUMPTIONS("CAT")` | Starting assumptions from the history of the company, as key and value rows |
 | `=VALUATION.DCFTABLE("CAT",B4:C12)` | The five-year projection and the value summary |
 | `=VALUATION.DCFVALUE("CAT",B4:C12)` | The value per share |
 | `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` | A grid of values per share for each WACC and each terminal growth rate |
-| `=VALUATION.COMPSTABLE("CAT",F4:F7)` | The multiples of each peer and the implied value per share |
+| `=VALUATION.COMPSTABLE("CAT",L4:L7)` | The multiples of each peer and the implied value per share |
 | `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` | The name and number of the new version, such as `CAT base v1` |
 | `=VALUATION.MODELVERSIONS("CAT base")` | One row for each version: number, author, time, engine and note |
 | `=VALUATION.MODELASSUMPTIONS("CAT base",1)` | The assumptions of version 1 as key and value rows |
@@ -55,13 +58,16 @@ The assumptions are a range of two columns, with a key and a value in each row. 
 
 ## A short example in a sheet
 
-1. In cell A4, type `=VALUATION.BASEASSUMPTIONS("CAT")`. Excel fills the nine assumption rows. Copy them as values into B4:C12, so that you can change them.
+Each formula below spills, which means that Excel fills the cells around it with the result. Keep those cells empty. The example uses these cells.
+
+1. In cell U4, type `=VALUATION.BASEASSUMPTIONS("CAT")`. Excel fills U4:V12 with nine assumption rows. Copy U4:V12 and paste it as values into B4:C12, so that you can change the values. Keys are in column B and values are in column C.
 2. In cell E1, type `=VALUATION.DCFVALUE("CAT",B4:C12)`. The cell shows the value per share. Change the WACC in C10 and watch the value move.
-3. For the sensitivity, put a few WACC values in E4:E8 and a few growth rates in F3:J3. Then type `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` in F4.
-4. For comps, type the peers in L4:L7. The demo peers are `CMI`, `OSK`, `TEX` and `AGCO`. Then type `=VALUATION.COMPSTABLE("CAT",L4:L7)` in M3.
-5. To publish, type `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` in a cell. The cell shows `CAT base v1`.
-6. To list the versions, type `=VALUATION.MODELVERSIONS("CAT base")`.
-7. To load version 1 later, type `=VALUATION.MODELASSUMPTIONS("CAT base",1)`. Add `=VALUATION.MODELVALUE("CAT base",1)` to see its value per share.
+3. In cell B15, type `=VALUATION.DCFTABLE("CAT",B4:C12)`. It fills B15:G25 with the projection and the value summary.
+4. For the sensitivity grid, put WACC rates in E4:E8 and growth rates in F3:J3. Then type `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` in F4. It fills F4:J8.
+5. For comps, type the four peers in L4:L7. They are Cummins (`CMI`), Oshkosh (`OSK`), Textron (`TEX`) and AGCO (`AGCO`). Then type `=VALUATION.COMPSTABLE("CAT",L4:L7)` in M3. It fills M3:S11.
+6. To publish, type `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` in B28. The cell shows `CAT base v1`.
+7. To list the versions, type `=VALUATION.MODELVERSIONS("CAT base")` in B31. It fills five columns, B31:F32 for one version, and grows down with each publish.
+8. To load version 1, type `=VALUATION.MODELASSUMPTIONS("CAT base",1)` in H31. It fills H31:I39. Type `=VALUATION.MODELVALUE("CAT base",1)` in K31 to see its value per share.
 
 ## How to deploy
 
@@ -71,7 +77,7 @@ You need the `datatailr` Python package and a login to your Datatailr cluster. I
 pip install -r valuation_desk/requirements-dev.txt
 ```
 
-The deploy uses the budget `Research` and the launcher section `Banking`. A budget is the allowance that pays for a job. If the budget does not exist, ask an administrator to create it.
+The deploy uses the budget `Research` and the launcher section `Banking`. A budget is the allowance that pays for a job. The launcher is the Datatailr page that lists your apps and add-ins. If the budget does not exist, ask an administrator to create it.
 
 The SEC asks every automated program to name a contact. If you want to name one, set the variable `VALUATION_DESK_SEC_CONTACT` before you deploy. The variable is optional. The add-in sends its value in each SEC request.
 
@@ -86,7 +92,7 @@ python valuation_desk/deploy.py excel
 python -m valuation_desk.admin.precache
 ```
 
-The first command deploys the job `Valuation Desk Tools`. The second command downloads the SEC data of Caterpillar and its four peers into blob storage. It prints one line for each ticker, either cached or skipped with a reason. A ticker is the short stock symbol of a company. You can add tickers after the command, and you can pass `--environment pre` to fill another environment. The default is `dev`.
+The first command deploys the job `Valuation Desk Tools`. The second command downloads the SEC data of Caterpillar and its four peers into blob storage. It prints one line for each ticker, either cached or skipped with a reason. You can add tickers after the command. An environment is a separate copy of the platform, such as `dev` or `pre`. To fill another environment, pass `--environment pre`. The default is `dev`.
 
 ## How to load the add-in in Excel
 
@@ -96,7 +102,7 @@ The first command deploys the job `Valuation Desk Tools`. The second command dow
 
 ## The blob layout
 
-The desk writes these files in blob storage. The first folder level is the environment, such as `dev`.
+The desk writes these files in blob storage. The folder after `valuation-desk` is the environment.
 
 | Path | Content |
 | --- | --- |
@@ -120,9 +126,10 @@ Then follow the rollback steps in the Datatailr documentation. A rollback change
 
 The data is SEC EDGAR `companyfacts`, which is public. The desk reads a list of XBRL tags for each number. XBRL is the tagged format of the filings. The lists cover common US filers, not all of them.
 
-- A company with no operating income or no capital expenditure in its SEC tags gets a sentence and no DCF. Deere and PACCAR report like finance companies. Their data has no operating income and no long-term debt in a standard tag. For that reason, the demo peers are Cummins, Oshkosh, Textron and AGCO.
-- A target company with no debt tag is valued with zero debt.
-- A peer with no debt tag shows empty enterprise value cells in the comps table.
+- If a company has no operating income or no capital expenditure in its SEC tags, the desk gives a sentence and no DCF. Capital expenditure is the money that a company spends on equipment and buildings.
+- The filings of Deere and PACCAR mix a machinery business with a large lending business. They report no operating income in the standard SEC tags. Their debt is not in the standard long-term debt tags. So the desk gives a sentence for a DCF of them. For this reason, the demo peers are Cummins, Oshkosh, Textron and AGCO.
+- If the target company has no debt tag, the desk uses zero debt.
+- If a peer has no debt tag, the comps table leaves its enterprise value cells empty.
 - Prices come from a dated example file. The banker can type a price in a cell instead.
 - Banks and insurers do not fit a DCF, so the desk does not support them.
 - The SEC asks automated clients to name a contact. Without `VALUATION_DESK_SEC_CONTACT`, the SEC ticker list can refuse requests for a while. The add-in then uses a built-in list of eleven companies.
