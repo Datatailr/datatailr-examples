@@ -1,5 +1,8 @@
 """Shared test fixtures."""
 
+import json
+from pathlib import Path
+
 import pytest
 import requests
 
@@ -108,3 +111,46 @@ def client(store, sec, clock, sleeps, monkeypatch):
     from valuation_desk.common.sec import SecClient
 
     return SecClient(store, get=sec.get, clock=clock, sleep=sleeps)
+
+
+FIXTURE_DIR = Path(__file__).parent / "fixtures"
+
+
+def _load_facts(ticker: str) -> dict:
+    return json.loads((FIXTURE_DIR / f"{ticker}.json").read_text())
+
+
+@pytest.fixture
+def cat() -> dict:
+    """Trimmed SEC company facts of Caterpillar."""
+    return _load_facts("CAT")
+
+
+@pytest.fixture
+def aapl() -> dict:
+    """Trimmed SEC company facts of Apple, which has a 52 or 53 week year."""
+    return _load_facts("AAPL")
+
+
+@pytest.fixture
+def msft() -> dict:
+    """Trimmed SEC company facts of Microsoft, whose year ends in June."""
+    return _load_facts("MSFT")
+
+
+@pytest.fixture
+def nvda() -> dict:
+    """Trimmed SEC company facts of Nvidia, which had a stock split."""
+    return _load_facts("NVDA")
+
+
+@pytest.fixture
+def de() -> dict:
+    """Trimmed SEC company facts of Deere, which does not report operating income."""
+    return _load_facts("DE")
+
+
+@pytest.fixture
+def jpm() -> dict:
+    """Trimmed SEC company facts of JPMorgan, a bank without capital expenditure."""
+    return _load_facts("JPM")

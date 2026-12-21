@@ -1,0 +1,112 @@
+"""Tests for the annual history and the DCF inputs that come from SEC company facts."""
+
+import pytest
+
+from valuation_desk.common.fundamentals import (
+    annual_history,
+    derive_assumptions,
+    latest_inputs,
+    shares_outstanding,
+)
+
+
+def test_caterpillar_2025(cat):
+    fy = annual_history(cat)[-1]
+    assert (fy.year, fy.end.month) == (2025, 12)
+    assert fy.revenue == pytest.approx(67_590, abs=10)
+    assert fy.ebit == pytest.approx(11_150, abs=10)
+    assert fy.capex == pytest.approx(2_820, abs=10)
+    assert fy.net_income is not None  # reported under ProfitLoss
+
+
+def test_fiscal_years_that_do_not_end_in_december(aapl, msft):
+    assert [fy.year for fy in annual_history(aapl)] == [2021, 2022, 2023, 2024, 2025, 2026]
+    assert annual_history(msft)[-1].end.month == 6
+    assert annual_history(msft)[-1].d_and_a is not None
+
+
+def test_share_count_after_a_split(nvda):
+    assert shares_outstanding(nvda) > 20_000
+
+
+def test_company_without_operating_income(de):
+    with pytest.raises(
+        ValueError,
+        match="DE does not report operating income. Type the EBIT margin in the assumptions.",
+    ):
+        derive_assumptions("DE", annual_history(de))
+
+
+def test_bank(jpm):
+    with pytest.raises(
+        ValueError,
+        match="JPM does not report capital expenditure. A DCF does not fit this company.",
+    ):
+        derive_assumptions("JPM", annual_history(jpm))
+
+
+def test_derived_assumptions_for_caterpillar(cat):
+    a = derive_assumptions("CAT", annual_history(cat))
+    assert a.revenue_growth == pytest.approx(0.044, abs=0.002)
+    assert a.ebit_margin == pytest.approx(0.165, abs=0.002)
+    assert a.tax_rate == pytest.approx(0.240, abs=0.002)
+    assert (a.wacc, a.terminal_growth, a.years) == (0.085, 0.025, 5)
+
+
+def test_latest_inputs_use_the_newest_year_and_the_cover_page_shares(cat):
+    inputs = latest_inputs("CAT", cat)
+    assert (inputs.ticker, inputs.fiscal_year) == ("CAT", 2025)
+    assert inputs.revenue == pytest.approx(67_590, abs=10)
+    assert inputs.shares == pytest.approx(shares_outstanding(cat))
+    assert 400 < inputs.shares < 600
+
+
+def test_a_company_without_revenue_gets_a_plain_sentence():
+    with pytest.raises(ValueError, match="SEC has no annual revenue for this company."):
+        annual_history({"facts": {"us-gaap": {}, "dei": {}}})
+
+
+def _facts(revenue_rows: list[dict]) -> dict:
+    unit = {"units": {"USD": revenue_rows}}
+    return {"facts": {"us-gaap": {"Revenues": unit}, "dei": {}}}
+
+
+def _row(start, end, value, filed, form="10-K", fp="FY"):
+    return {"start": start, "end": end, "val": value, "filed": filed, "form": form, "fp": fp}
+
+
+def test_the_newest_filing_wins_when_two_facts_cover_one_year():
+    facts = _facts([
+        _row("2024-01-01", "2024-12-31", 100_000_000, "2025-02-01"),
+        _row("2024-01-01", "2024-12-31", 110_000_000, "2025-03-01", form="10-K/A"),
+    ])
+    assert annual_history(facts)[-1].revenue == pytest.approx(110)
+
+
+def test_quarters_and_two_year_spans_are_not_annual():
+    facts = _facts([
+        _row("2024-01-01", "2024-12-31", 100_000_000, "2025-02-01"),
+        _row("2024-10-01", "2024-12-31", 30_000_000, "2025-02-01", fp="Q4"),
+        _row("2023-01-01", "2024-12-31", 200_000_000, "2025-02-01"),
+        _row("2024-01-01", "2024-12-31", 90_000_000, "2025-02-01", form="10-Q"),
+    ])
+    history = annual_history(facts)
+    assert len(history) == 1
+    assert history[0].revenue == pytest.approx(100)
+
+
+def test_growth_uses_the_oldest_year_when_the_history_is_short():
+    facts = _facts([
+        _row("2023-01-01", "2023-12-31", 100_000_000, "2024-02-01"),
+        _row("2024-01-01", "2024-12-31", 110_000_000, "2025-02-01"),
+    ])
+    facts["facts"]["us-gaap"]["PaymentsToAcquirePropertyPlantAndEquipment"] = {"units": {"USD": [
+        _row("2024-01-01", "2024-12-31", 5_000_000, "2025-02-01"),
+    ]}}
+    facts["facts"]["us-gaap"]["OperatingIncomeLoss"] = {"units": {"USD": [
+        _row("2024-01-01", "2024-12-31", 11_000_000, "2025-02-01"),
+    ]}}
+    a = derive_assumptions("XYZ", annual_history(facts))
+    assert a.revenue_growth == pytest.approx(0.10)
+    assert a.tax_rate == 0.21  # no pretax income in the facts
+    assert a.da_pct == 0.0
