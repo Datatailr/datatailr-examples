@@ -1,0 +1,6 @@
+{
+    "name": "Valuation Desk",
+    "description": "A company valuation desk for investment bankers: an Excel add-in that builds a DCF and a comps table from SEC filings, and publishes each set of assumptions as a numbered model version in blob storage.",
+    "tags": ["banking", "valuation", "dcf", "comps", "excel", "sec filings", "blob storage", "versioning", "demo"],
+    "author": "Datatailr"
+}
