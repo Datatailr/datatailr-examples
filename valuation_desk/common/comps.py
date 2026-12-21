@@ -35,7 +35,8 @@ def comp_row(ticker: str, fy: FiscalYear, shares: float, price: float) -> CompRo
 
     A missing cash counts as zero. A missing debt gives no enterprise value and no EV multiple,
     because a wrong enterprise value is worse than an empty cell. The P/E is None when the net
-    income is missing or not positive. The EV/EBITDA is None when the EBITDA is missing or not positive.
+    income is missing or not positive. The EV/EBITDA is None when the EBITDA is missing or not
+    positive. The EV/Revenue is None when the revenue is missing or not positive.
     """
     market_cap = shares * price
     enterprise_value = None
@@ -43,7 +44,8 @@ def comp_row(ticker: str, fy: FiscalYear, shares: float, price: float) -> CompRo
     ev_ebitda = None
     if fy.debt is not None:
         enterprise_value = market_cap + fy.debt - (fy.cash or 0.0)
-        ev_revenue = enterprise_value / fy.revenue
+        if fy.revenue is not None and fy.revenue > 0:
+            ev_revenue = enterprise_value / fy.revenue
         if fy.ebit is not None and fy.d_and_a is not None:
             ebitda = fy.ebit + fy.d_and_a
             if ebitda > 0:
@@ -61,7 +63,8 @@ def implied_range(
 
     Each multiple gives an enterprise value (multiple times the EBITDA of the target). The net debt
     is taken off to get the equity value, which is divided by the shares. Peers without an
-    EV/EBITDA multiple are skipped.
+    EV/EBITDA multiple are skipped. A target with EBITDA that is not positive gets a sentence,
+    because a multiple of it gives no value.
     """
     if target_shares <= 0:
         raise ValueError("The share count must be greater than zero.")
@@ -73,5 +76,9 @@ def implied_range(
     if not multiples:
         raise ValueError("No peer has an EV/EBITDA multiple.")
     ebitda = target.ebit + target.d_and_a
+    if ebitda <= 0:
+        raise ValueError(
+            "The EBITDA of this company is not positive, so the peer multiples give no value."
+        )
     values = [(m * ebitda - target_net_debt) / target_shares for m in multiples]
     return min(values), statistics.median(values), max(values)

@@ -87,3 +87,18 @@ def test_target_shares_must_be_positive():
     peers = [comp_row("A", FY, 100.0, 18.0)]
     with pytest.raises(ValueError, match="The share count must be greater than zero."):
         implied_range(FY, 200.0, 0.0, peers)
+
+
+def test_revenue_that_is_not_positive_gives_no_ev_revenue():
+    for revenue in (0.0, -5.0):
+        row = comp_row("A", replace(FY, revenue=revenue), 100.0, 18.0)
+        assert row.ev_revenue is None and row.enterprise_value == 2000.0
+        assert row.ev_ebitda == pytest.approx(10.0)
+
+
+def test_a_target_without_positive_ebitda_gets_no_range():
+    peers = [comp_row("A", FY, 100.0, 18.0)]
+    message = "^The EBITDA of this company is not positive, so the peer multiples give no value.$"
+    for ebit in (-50.0, -80.0):
+        with pytest.raises(ValueError, match=message):
+            implied_range(replace(FY, ebit=ebit), 200.0, 100.0, peers)

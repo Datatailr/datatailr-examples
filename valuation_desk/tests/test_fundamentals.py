@@ -133,3 +133,64 @@ def test_a_fact_in_another_unit_is_ignored():
     facts = _facts([_row("2024-01-01", "2024-12-31", 100_000_000, "2025-02-01")])
     facts["facts"]["us-gaap"].update(_balance("LongTermDebt", 7_000_000, unit="EUR"))
     assert annual_history(facts)[-1].debt is None
+
+
+def test_caterpillar_debt_includes_the_maturities_of_the_next_twelve_months(cat):
+    debt = {fy.year: fy.debt for fy in annual_history(cat)}
+    assert debt[2024] == pytest.approx(38_409, abs=1)  # the total of the 10-K for 2024
+    assert debt[2025] == pytest.approx(43_330, abs=1)
+
+
+def test_the_debt_of_other_companies_does_not_change(cmi, aapl, msft, nvda):
+    expected = {
+        "CMI": [4_164, 4_159, 7_855, 6_696, 7_059, 7_552],
+        "AAPL": [124_719, 120_069, 111_088, 106_629, 98_657, 80_111],
+        "MSFT": [58_146, 49_781, 47_237, 51_630, 43_151, 40_294],
+        "NVDA": [6_963, 10_946, 10_953, 9_709, 8_463, 8_468],
+    }
+    for ticker, facts in (("CMI", cmi), ("AAPL", aapl), ("MSFT", msft), ("NVDA", nvda)):
+        assert [fy.debt for fy in annual_history(facts)] == pytest.approx(expected[ticker], abs=1)
+
+
+MATURITIES = "LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths"
+
+
+@pytest.mark.parametrize("tags,debt", [
+    ({"LongTermDebtNoncurrent": 20, MATURITIES: 6}, 26),
+    ({"LongTermDebtAndCapitalLeaseObligations": 20, MATURITIES: 6}, 26),
+    ({"LongTermDebtNoncurrent": 20, "LongTermDebtCurrent": 4, MATURITIES: 6}, 24),
+    ({"LongTermDebtNoncurrent": 20, "LongTermDebtAndCapitalLeaseObligationsCurrent": 3,
+      MATURITIES: 6}, 23),
+    ({"LongTermDebt": 30, MATURITIES: 6}, 30),
+    ({"DebtAndCapitalLeaseObligations": 30, MATURITIES: 6}, 30),
+    ({MATURITIES: 6}, None),
+])
+def test_the_maturities_count_only_for_the_non_current_branch(tags, debt):
+    facts = _facts([_row("2024-01-01", "2024-12-31", 100_000_000, "2025-02-01")])
+    for tag, millions in tags.items():
+        facts["facts"]["us-gaap"].update(_balance(tag, millions * 1_000_000))
+    assert annual_history(facts)[-1].debt == debt
+
+
+def _with_flows(facts: dict, year: int, capex: int, ebit: int) -> None:
+    for tag, value in (("PaymentsToAcquirePropertyPlantAndEquipment", capex),
+                       ("OperatingIncomeLoss", ebit)):
+        rows = facts["facts"]["us-gaap"].setdefault(tag, {"units": {"USD": []}})["units"]["USD"]
+        rows.append(_row(f"{year}-01-01", f"{year}-12-31", value, f"{year + 1}-02-01"))
+
+
+def test_a_year_without_revenue_is_skipped_in_the_assumptions():
+    facts = _facts([_row("2023-01-01", "2023-12-31", 100_000_000, "2024-02-01"),
+                    _row("2024-01-01", "2024-12-31", 0, "2025-02-01")])
+    _with_flows(facts, 2023, 5_000_000, 10_000_000)
+    _with_flows(facts, 2024, 1_000_000, -3_000_000)
+    a = derive_assumptions("XYZ", annual_history(facts))
+    assert (a.ebit_margin, a.capex_pct, a.revenue_growth) == pytest.approx((0.10, 0.05, 0.0))
+
+
+def test_no_year_with_revenue_gives_a_sentence():
+    facts = _facts([_row("2024-01-01", "2024-12-31", 0, "2025-02-01")])
+    _with_flows(facts, 2024, 1_000_000, -3_000_000)
+    with pytest.raises(ValueError, match="^XYZ has no fiscal year with revenue above zero, so the "
+                                         "desk cannot derive the assumptions.$"):
+        derive_assumptions("XYZ", annual_history(facts))

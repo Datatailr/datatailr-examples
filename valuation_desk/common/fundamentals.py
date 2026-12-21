@@ -69,12 +69,14 @@ TOTAL_DEBT_TAGS = ("LongTermDebt",)
 TOTAL_DEBT_WITH_LEASES_TAGS = ("DebtAndCapitalLeaseObligations",)
 LONG_DEBT_TAGS = ("LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations")
 CURRENT_DEBT_TAGS = ("LongTermDebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent")
+# Caterpillar reports the current part of its long-term debt only under this tag.
+NEXT_YEAR_MATURITY_TAGS = ("LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths",)
 SHORT_BORROWING_TAGS = ("ShortTermBorrowings",)
 SHORT_OTHER_DEBT_TAGS = ("CommercialPaper", "ShortTermBankLoansAndNotesPayable")
 ALL_TAGS = tuple(dict.fromkeys(
     REVENUE_TAGS + EBIT_TAGS + D_AND_A_TAGS + CAPEX_TAGS + TAX_TAGS + PRETAX_TAGS
     + NET_INCOME_TAGS + CASH_TAGS + TOTAL_DEBT_TAGS + TOTAL_DEBT_WITH_LEASES_TAGS + LONG_DEBT_TAGS
-    + CURRENT_DEBT_TAGS + SHORT_BORROWING_TAGS + SHORT_OTHER_DEBT_TAGS
+    + CURRENT_DEBT_TAGS + NEXT_YEAR_MATURITY_TAGS + SHORT_BORROWING_TAGS + SHORT_OTHER_DEBT_TAGS
 ))
 
 
@@ -101,9 +103,11 @@ def annual_history(facts: dict, years: int = 6) -> list[FiscalYear]:
     The revenue decides which years exist. Every other item is matched by the end date of the year.
     The debt is the long-term part plus the short-term part. The long-term part is, in this order:
     LongTermDebt; DebtAndCapitalLeaseObligations; or the non-current part (LongTermDebtNoncurrent,
-    else LongTermDebtAndCapitalLeaseObligations) plus the current part (LongTermDebtCurrent, else
-    LongTermDebtAndCapitalLeaseObligationsCurrent) when one is reported. The short-term part is
-    ShortTermBorrowings. If that is missing, it is CommercialPaper plus
+    else LongTermDebtAndCapitalLeaseObligations) plus the current part. The current part is
+    LongTermDebtCurrent, else LongTermDebtAndCapitalLeaseObligationsCurrent. If neither tag has a
+    value for the year, the current part is
+    LongTermDebtMaturitiesRepaymentsOfPrincipalInNextTwelveMonths when it is reported. The
+    short-term part is ShortTermBorrowings. If that is missing, it is CommercialPaper plus
     ShortTermBankLoansAndNotesPayable, each when reported. If a year has no long-term part, the
     debt of that year is None, because the short-term part alone would understate it.
     """
@@ -153,6 +157,14 @@ def latest_inputs(ticker: str, facts: dict) -> Inputs:
     )
 
 
+def require_capex(ticker: str, fy: FiscalYear) -> None:
+    """Raise a sentence if the year has no capital expenditure, as for a bank."""
+    if fy.capex is None:
+        raise ValueError(
+            f"{ticker} does not report capital expenditure. A DCF does not fit this company."
+        )
+
+
 def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
     """Derive starting assumptions for a DCF from the history of a company.
 
@@ -160,13 +172,15 @@ def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
     If the history is shorter, the oldest year is the start. With one year, the growth is 0.
     The margin, D&A share and capex share come from the newest year. A missing D&A counts as 0.
     The tax rate is tax divided by pretax income. It is 21 percent when the pretax income is
-    missing or not positive. The other values are common defaults.
+    missing or not positive. The other values are common defaults. A year with revenue that is not
+    above zero is skipped.
     """
+    history = [fy for fy in history if fy.revenue > 0]
+    if not history:
+        raise ValueError(f"{ticker} has no fiscal year with revenue above zero, so the desk "
+                         "cannot derive the assumptions.")
     newest = history[-1]
-    if newest.capex is None:
-        raise ValueError(
-            f"{ticker} does not report capital expenditure. A DCF does not fit this company."
-        )
+    require_capex(ticker, newest)
     if newest.ebit is None:
         raise ValueError(
             f"{ticker} does not report operating income. Type the EBIT margin in the assumptions."
@@ -259,6 +273,7 @@ def _debt(facts: dict) -> dict[date, float]:
     total_with_leases = _balances(facts, TOTAL_DEBT_WITH_LEASES_TAGS)
     long_term = _balances(facts, LONG_DEBT_TAGS)
     current = _balances(facts, CURRENT_DEBT_TAGS)
+    next_year = _balances(facts, NEXT_YEAR_MATURITY_TAGS)
     borrowings = _balances(facts, SHORT_BORROWING_TAGS)
     other_short = [_balances(facts, (tag,)) for tag in SHORT_OTHER_DEBT_TAGS]
     debt: dict[date, float] = {}
@@ -268,7 +283,7 @@ def _debt(facts: dict) -> dict[date, float]:
         elif end in total_with_leases:
             long_part = total_with_leases[end]
         elif end in long_term:
-            long_part = long_term[end] + current.get(end, 0.0)
+            long_part = long_term[end] + current.get(end, next_year.get(end, 0.0))
         else:
             continue
         if end in borrowings:
