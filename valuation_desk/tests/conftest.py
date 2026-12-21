@@ -1,6 +1,7 @@
 """Shared test fixtures."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -181,7 +182,7 @@ def fixture_sec():
             return FakeResponse(404, {})
         return FakeResponse(200, _load_facts(by_cik[cik]))
 
-    def build(store, environment: str = "dev") -> SecClient:
-        return SecClient(store, environment=environment, get=get, min_interval_s=0)
+    def build(store, environment: str = "dev", clock=time.time) -> SecClient:
+        return SecClient(store, environment=environment, get=get, min_interval_s=0, clock=clock)
 
     return build

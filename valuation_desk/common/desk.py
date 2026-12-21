@@ -1,4 +1,4 @@
-"""The thirteen worksheet functions of the desk, as plain Python functions.
+"""The fourteen worksheet functions of the desk, as plain Python functions.
 
 The Excel add-in in valuation_desk/excel/valuation_tools.py only calls these functions. All the
 logic is here, so a test can call a function without the Excel layer.
@@ -10,19 +10,20 @@ empty text. Money is in USD millions. Every error is a ValueError with one plain
 
 from __future__ import annotations
 
+import math
 import os
-from dataclasses import asdict
+from datetime import datetime, timezone
 from typing import Any
 
 import valuation_desk
 from valuation_desk.common.comps import comp_row, implied_range
-from valuation_desk.common.dcf import (Assumptions, Inputs, assumptions_from_rows,
-                                       assumptions_to_rows, run_dcf, sensitivity)
+from valuation_desk.common.dcf import (Inputs, assumptions_from_record, assumptions_from_rows,
+                                       assumptions_to_rows, check_value, run_dcf, sensitivity)
 from valuation_desk.common.fundamentals import (annual_history, derive_assumptions,
-                                                latest_inputs, shares_outstanding)
+                                                latest_inputs, require_capex, shares_outstanding)
 from valuation_desk.common.models import ModelRegistry
 from valuation_desk.common.prices import PriceProvider, SnapshotPrices
-from valuation_desk.common.sec import SecClient
+from valuation_desk.common.sec import SecClient, clean_ticker
 from valuation_desk.common.store import TextStore, default_store
 
 FINANCIALS_HEADER = ["Fiscal year", "Revenue", "EBIT", "D&A", "Capex", "Tax rate", "Net income"]
@@ -39,7 +40,7 @@ _registry: ModelRegistry | None = None
 
 
 def _environment() -> str:
-    return os.environ.get("DATATAILR_JOB_ENVIRONMENT", "dev")
+    return os.environ.get("DATATAILR_JOB_ENVIRONMENT", "dev").lower()
 
 
 def configure(store: TextStore, prices: PriceProvider, sec: SecClient) -> None:
@@ -90,25 +91,43 @@ def _name(value: Any) -> str:
 
 
 def _number(value: Any, label: str) -> float:
-    """Return a cell as a number, or raise a sentence that names the cell."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    """Return a cell as a finite number, or raise a sentence that names the cell."""
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)):
         raise ValueError(f"{label} must be a number.")
     return value
 
 
+def _version(value: Any) -> int:
+    """Return a version cell as a whole number. Excel sends 1 as 1.0."""
+    number = _number(value, "The version")
+    if number != int(number):
+        raise ValueError("The version must be a whole number.")
+    return int(number)
+
+
 def _ticker(value: Any) -> str:
-    return str(value).strip().upper()
+    return clean_ticker(value)
 
 
-def _cells(value: Any) -> list:
-    """Flatten a range or a single cell into a list of cells and drop the empty ones."""
+def _is_blank(cell: Any) -> bool:
+    return cell is None or (isinstance(cell, str) and not cell.strip())
+
+
+def _cells(value: Any, keep_blanks: bool = False) -> list:
+    """Flatten a range or a single cell into a list of cells.
+
+    An empty cell is dropped, or kept as None when keep_blanks is true.
+    """
     items = value if isinstance(value, (list, tuple)) else [value]
     found: list = []
     for item in items:
         if isinstance(item, (list, tuple)):
-            found.extend(_cells(item))
-        elif item is not None and not (isinstance(item, str) and not item.strip()):
+            found.extend(_cells(item, keep_blanks))
+        elif not _is_blank(item):
             found.append(item)
+        elif keep_blanks:
+            found.append(None)
     return found
 
 
@@ -123,13 +142,19 @@ def _rectangular(rows: list[list]) -> list[list]:
 
 
 def _inputs(ticker: str) -> Inputs:
-    return latest_inputs(ticker, _sec_client().company_facts(ticker))
+    """Return the DCF inputs, or refuse a company without capital expenditure, such as a bank."""
+    facts = _sec_client().company_facts(ticker)
+    require_capex(ticker, annual_history(facts, 1)[-1])
+    return latest_inputs(ticker, facts)
 
 
-def financials(ticker: str, years: int) -> list:
+def financials(ticker: str, years: float) -> list:
     """Return a header row and one row for each fiscal year, oldest first."""
     ticker = _ticker(ticker)
-    history = annual_history(_sec_client().company_facts(ticker), int(_number(years, "The number of years")))
+    count = _number(years, "The number of years")
+    if count < 1:
+        raise ValueError("The number of years must be 1 or more.")
+    history = annual_history(_sec_client().company_facts(ticker), int(count))
     rows = [list(FINANCIALS_HEADER)]
     for fy in history:
         usable = fy.tax is not None and fy.pretax is not None and fy.pretax > 0
@@ -146,6 +171,21 @@ def price(ticker: str) -> float:
 def price_date() -> str:
     """Return the date of the price snapshot as text."""
     return _price_provider().as_of()
+
+
+def facts_date(ticker: str) -> str:
+    """Return the UTC time of the download of the SEC data of a company, as text.
+
+    The text has the form 2026-12-21T09:30:00Z. The desk uses a cached copy while it is fresh,
+    so this time can be hours old.
+    """
+    ticker = _ticker(ticker)
+    sec = _sec_client()
+    sec.company_facts(ticker)
+    fetched = sec.facts_fetched_at(ticker)
+    if fetched is None:
+        raise ValueError(f"There is no SEC data for {ticker}.")
+    return datetime.fromtimestamp(fetched, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def base_assumptions(ticker: str) -> list:
@@ -176,22 +216,36 @@ def dcf_value(ticker: str, assumptions: list) -> float:
 def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) -> list:
     """Return the value per share for each WACC (rows) and terminal growth (columns).
 
-    A cell whose WACC is not greater than its growth stays empty.
+    A cell whose WACC is not greater than its growth stays empty. A blank WACC cell gives a row
+    of empty cells, and a blank growth cell gives a column of empty cells. Any other invalid
+    value raises its sentence for the whole grid.
     """
     inputs = _inputs(_ticker(ticker))
     base = assumptions_from_rows(_as_rows(assumptions))
-    wacc_values = [float(_number(w, "Each WACC")) for w in _cells(waccs)]
-    growth_values = [float(_number(g, "Each growth rate")) for g in _cells(growths)]
+    wacc_values = [_rate(w, "Each WACC", "wacc") for w in _cells(waccs, keep_blanks=True)]
+    growth_values = [_rate(g, "Each growth rate", "terminal_growth")
+                     for g in _cells(growths, keep_blanks=True)]
+    if all(w is None for w in wacc_values) or all(g is None for g in growth_values):
+        raise ValueError("Give at least one WACC and one growth rate.")
     grid = []
     for wacc in wacc_values:
         row: list = []
         for growth in growth_values:
-            if wacc > growth:
+            if wacc is not None and growth is not None and wacc > growth:
                 row.append(sensitivity(inputs, base, [wacc], [growth])[0][0])
             else:
                 row.append("")
         grid.append(row)
     return grid
+
+
+def _rate(cell: Any, label: str, key: str) -> float | None:
+    """Return a rate of the grid, None for a blank cell, or raise the sentence of the rate."""
+    if cell is None:
+        return None
+    value = float(_number(cell, label))
+    check_value(key, value)
+    return value
 
 
 def comps_table(ticker: str, peers: list) -> list:
@@ -201,10 +255,18 @@ def comps_table(ticker: str, peers: list) -> list:
     rows = [list(COMPS_HEADER)]
     peer_rows = []
     for peer in (_ticker(p) for p in _cells(peers)):
-        facts = sec.company_facts(peer)
-        newest = annual_history(facts, 1)[-1]
-        quote = prices.price(peer)
-        row = comp_row(peer, newest, shares_outstanding(facts), quote)
+        try:
+            facts = sec.company_facts(peer)
+            newest = annual_history(facts, 1)[-1]
+            shares = shares_outstanding(facts)
+        except ValueError as error:
+            raise ValueError(f"{peer}: {error}") from None
+        try:
+            quote = prices.price(peer)
+        except ValueError:
+            raise ValueError(f"No snapshot price for {peer}. Add it to the price file or remove "
+                             "it from the peers.") from None
+        row = comp_row(peer, newest, shares, quote)
         peer_rows.append(row)
         rows.append([peer, quote, row.market_cap, _blank(row.enterprise_value),
                      _blank(row.ev_revenue), _blank(row.ev_ebitda), _blank(row.pe)])
@@ -225,7 +287,7 @@ def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
     """Publish the assumptions as a new version of a named model and return its name and version."""
     ticker = _ticker(ticker)
     parsed = assumptions_from_rows(_as_rows(assumptions))
-    version = _model_registry().publish(_name(name), ticker, parsed, _inputs(ticker), str(note),
+    version = _model_registry().publish(_name(name), ticker, parsed, _inputs(ticker), _name(note),
                                         os.environ.get("DATATAILR_USER", "unknown"))
     return f"{version.name} v{version.version}"
 
@@ -238,16 +300,18 @@ def model_versions(name: str) -> list:
     return rows
 
 
-def model_assumptions(name: str, version: int) -> list:
+def model_assumptions(name: str, version: float) -> list:
     """Return the key and value rows of one version. Version 0 is the newest."""
-    record = _model_registry().get(_name(name), int(_number(version, "The version")))
-    return assumptions_to_rows(Assumptions(**record.assumptions))
+    record = _model_registry().get(_name(name), _version(version))
+    return assumptions_to_rows(assumptions_from_record(record.assumptions))
 
 
-def model_value(name: str, version: int) -> float:
-    """Return the value per share of one version, from the inputs that were saved with it."""
-    record = _model_registry().get(_name(name), int(_number(version, "The version")))
-    return run_dcf(Inputs(**record.inputs), Assumptions(**record.assumptions)).value_per_share
+def model_value(name: str, version: float) -> float:
+    """Return the value per share that was stored with one version at its publish.
+
+    The number does not change when a later engine changes the math. Version 0 is the newest.
+    """
+    return _model_registry().get(_name(name), _version(version)).value_per_share
 
 
 def engine_version() -> str:

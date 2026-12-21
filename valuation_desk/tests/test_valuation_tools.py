@@ -1,5 +1,6 @@
 import ast
 import inspect
+import json
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ from valuation_desk.excel import valuation_tools
 
 NAMES = ["financials", "price", "price_date", "base_assumptions", "dcf_table", "dcf_value",
          "dcf_sensitivity", "comps_table", "publish_model", "model_versions",
-         "model_assumptions", "model_value", "engine_version"]
+         "model_assumptions", "model_value", "engine_version", "facts_date"]
 
 
 @pytest.fixture(autouse=True)
@@ -190,3 +191,157 @@ def test_a_bad_number_cell_gets_a_plain_sentence():
         tools.dcf_sensitivity("CAT", rows, [0.08], ["low"])
     with pytest.raises(ValueError, match="The number of years must be a number."):
         tools.financials("CAT", True)
+
+
+def test_the_desk_lists_fourteen_functions():
+    assert len(NAMES) == 14 and "fourteen" in tools.__doc__
+
+
+ROWS_KEYS = ["revenue_growth", "ebit_margin", "tax_rate", "da_pct", "capex_pct", "nwc_pct",
+             "wacc", "terminal_growth", "years"]
+BANK = "^JPM does not report capital expenditure. A DCF does not fit this company.$"
+
+
+def test_every_dcf_function_refuses_a_bank():
+    rows = tools.base_assumptions("CAT")
+    for call in (lambda: tools.dcf_value("JPM", rows), lambda: tools.dcf_table("JPM", rows),
+                 lambda: tools.dcf_sensitivity("JPM", rows, [0.08], [0.02]),
+                 lambda: tools.publish_model("JPM base", "JPM", rows, "")):
+        with pytest.raises(ValueError, match=BANK):
+            call()
+    assert tools.model_versions("JPM base")[1:] == []
+
+
+def test_facts_date_gives_the_utc_time_of_the_download(fixture_sec):
+    store = MemoryStore()
+    tools.configure(store, SnapshotPrices(), fixture_sec(store, clock=lambda: 1_700_000_000.0))
+    assert tools.facts_date(" cat ") == "2023-11-14T22:13:20Z"
+    assert valuation_tools.facts_date("test-id", ticker="CAT") == "2023-11-14T22:13:20Z"
+
+
+def test_a_peer_without_a_price_gets_a_sentence_that_can_be_followed():
+    with pytest.raises(ValueError, match="^No snapshot price for AAPL. Add it to the price file "
+                                         "or remove it from the peers.$"):
+        tools.comps_table("CAT", [["CMI"], ["AAPL"]])
+
+
+def test_a_peer_error_names_the_peer():
+    with pytest.raises(ValueError, match="^ZZZZ: Ticker ZZZZ is not in the SEC company list.$"):
+        tools.comps_table("CAT", [["CMI"], ["ZZZZ"]])
+    with pytest.raises(ValueError, match="^OSK: SEC has no filing data for OSK.$"):
+        tools.comps_table("CAT", [["OSK"]])
+
+
+def test_a_blank_cell_in_the_grid_ranges_keeps_its_place():
+    rows = tools.base_assumptions("CAT")
+    full = tools.dcf_sensitivity("CAT", rows, [[0.07], [0.08], [0.09]], [[0.02, 0.025, 0.03]])
+    grid = tools.dcf_sensitivity("CAT", rows, [[0.07], [None], [0.09]], [[0.02, "", 0.03]])
+    assert grid[1] == ["", "", ""]
+    assert [row[1] for row in grid] == ["", "", ""]
+    assert grid[0][0] == pytest.approx(full[0][0]) and grid[2][2] == pytest.approx(full[2][2])
+    for waccs, growths in (([[None], [""]], [[0.02]]), ([[0.08]], [[None, " "]]), (None, None)):
+        with pytest.raises(ValueError, match="^Give at least one WACC and one growth rate.$"):
+            tools.dcf_sensitivity("CAT", rows, waccs, growths)
+
+
+def test_the_grid_checks_each_rate_and_leaves_only_the_bad_corner_empty():
+    rows = tools.base_assumptions("CAT")
+    hint = "Type 0.085 for 8.5 percent."
+    with pytest.raises(ValueError, match=f"^wacc must be a fraction between -1 and 1. {hint}$"):
+        tools.dcf_sensitivity("CAT", rows, [8.5, 0.08], [0.02])
+    with pytest.raises(ValueError, match=f"^wacc must be above 0. {hint}$"):
+        tools.dcf_sensitivity("CAT", rows, [-0.05, 0.08], [0.02])
+    with pytest.raises(ValueError, match="^terminal_growth must be a fraction between -1 and 1."):
+        tools.dcf_sensitivity("CAT", rows, [0.08], [2.5])
+    with pytest.raises(ValueError, match="^Each WACC must be a number.$"):
+        tools.dcf_sensitivity("CAT", rows, [float("nan")], [0.02])
+    assert tools.dcf_sensitivity("CAT", rows, [0.02, 0.08], [0.03])[0] == [""]
+
+
+def test_an_invalid_assumption_reaches_excel_as_a_sentence():
+    rows = [["wacc", 8.5] if r[0] == "wacc" else r for r in tools.base_assumptions("CAT")]
+    with pytest.raises(ValueError, match="^wacc must be a fraction between -1 and 1."):
+        tools.dcf_value("CAT", rows)
+    with pytest.raises(ValueError, match="^wacc must be a fraction between -1 and 1."):
+        tools.publish_model("CAT base", "CAT", rows, "")
+
+
+def test_a_missing_note_is_stored_as_empty_text():
+    tools.publish_model("CAT base", "CAT", tools.base_assumptions("CAT"), None)
+    assert tools.model_versions("CAT base")[1][4] == ""
+
+
+def test_years_below_one_are_refused():
+    for years in (0, 0.5, -3):
+        with pytest.raises(ValueError, match="^The number of years must be 1 or more.$"):
+            tools.financials("CAT", years)
+
+
+def test_a_version_must_be_a_whole_number():
+    tools.publish_model("CAT base", "CAT", tools.base_assumptions("CAT"), "")
+    for call in (lambda: tools.model_value("CAT base", 1.5),
+                 lambda: tools.model_assumptions("CAT base", 0.2)):
+        with pytest.raises(ValueError, match="^The version must be a whole number.$"):
+            call()
+    for value in (float("inf"), float("nan")):
+        with pytest.raises(ValueError, match="^The version must be a number.$"):
+            tools.model_value("CAT base", value)
+        with pytest.raises(ValueError, match="^The number of years must be a number.$"):
+            tools.financials("CAT", value)
+
+
+def test_the_environment_is_lower_case(monkeypatch, fixture_sec):
+    monkeypatch.setenv("DATATAILR_JOB_ENVIRONMENT", "PRE")
+    store = MemoryStore()
+    tools.configure(store, SnapshotPrices(), fixture_sec(store))
+    tools.publish_model("CAT base", "CAT", tools.base_assumptions("CAT"), "")
+    assert store.exists("valuation-desk/pre/models/cat-base/v0001.json")
+    assert not hasattr(tools, "asdict")
+
+
+def test_the_exposed_wrappers_take_the_floats_that_excel_sends():
+    tools.publish_model("CAT base", "CAT", tools.base_assumptions("CAT"), "")
+    assert len(valuation_tools.financials("test-id", ticker="CAT", years=6.0)) == 7
+    assert valuation_tools.model_value("test-id", name="CAT base", version=1.0) == \
+        pytest.approx(tools.model_value("CAT base", 1))
+    assert valuation_tools.model_assumptions("test-id", name="CAT base", version=0.0) == \
+        tools.model_assumptions("CAT base", 1)
+
+
+def test_the_comps_help_names_the_peer_range_of_the_readme():
+    source = Path(valuation_tools.__file__).read_text()
+    assert "peers: a range of peer symbols, for example L4:L7." in source
+    assert "F4:F6" not in source
+
+
+def test_model_value_is_the_number_stored_at_publish(monkeypatch):
+    rows = tools.base_assumptions("CAT")
+    tools.publish_model("CAT base", "CAT", rows, "")
+    expected = tools.dcf_value("CAT", rows)
+
+    def fail(*args, **kwargs):
+        raise AssertionError("model_value must not run the DCF")
+
+    monkeypatch.setattr(tools, "run_dcf", fail)
+    assert tools.model_value("CAT base", 1) == pytest.approx(expected)
+
+
+def test_model_assumptions_read_an_old_record_with_defaults():
+    rows = tools.base_assumptions("CAT")
+    tools.publish_model("CAT base", "CAT", rows, "")
+    store = tools._store
+    path = "valuation-desk/dev/models/cat-base/v0001.json"
+    record = json.loads(store.get_text(path))
+    del record["assumptions"]["years"]
+    store.put_text(path, json.dumps(record))
+    assert tools.model_assumptions("CAT base", 1)[-1] == ["years", 5]
+
+
+def test_an_empty_ticker_cell_gets_a_plain_sentence():
+    rows = tools.base_assumptions("CAT")
+    for call in (lambda: tools.dcf_value(None, rows), lambda: tools.price(""),
+                 lambda: tools.financials("  ", 3), lambda: tools.facts_date(None)):
+        with pytest.raises(ValueError, match="^Type a ticker.$"):
+            call()
+    with pytest.raises(ValueError, match="^CAT/X is not a ticker.$"):
+        tools.dcf_value("CAT/X", rows)

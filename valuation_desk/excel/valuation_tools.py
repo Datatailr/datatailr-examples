@@ -11,7 +11,7 @@ addin = Addin("Valuation", "Company valuation from SEC filings")
     description="Fiscal years of a company: revenue, EBIT, D&A, capex, tax rate and net income",
     help="ticker: the stock symbol, for example CAT. years: how many fiscal years to show, for example 6.",
 )
-def financials(ticker: str, years: int) -> list:
+def financials(ticker: str, years: float) -> list:
     return desk.financials(ticker, years)
 
 
@@ -29,6 +29,14 @@ def price(ticker: str) -> float:
 )
 def price_date() -> str:
     return desk.price_date()
+
+
+@addin.expose(
+    description="UTC time of the download of the SEC data of a company",
+    help="ticker: the stock symbol, for example CAT. The result is text such as 2026-12-21T09:30:00Z.",
+)
+def facts_date(ticker: str) -> str:
+    return desk.facts_date(ticker)
 
 
 @addin.expose(
@@ -57,7 +65,7 @@ def dcf_value(ticker: str, assumptions: list) -> float:
 
 @addin.expose(
     description="DCF value per share for a grid of WACC and terminal growth",
-    help="ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. waccs: a range of discount rates, for example E4:E8. growths: a range of terminal growth rates, for example F3:J3.",
+    help="ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. waccs: a range of discount rates, for example E4:E8. growths: a range of terminal growth rates, for example F3:J3. A cell stays empty when its WACC is not above its growth rate.",
 )
 def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) -> list:
     return desk.dcf_sensitivity(ticker, assumptions, waccs, growths)
@@ -65,7 +73,7 @@ def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) 
 
 @addin.expose(
     description="Peer multiples and the value per share that they imply",
-    help="ticker: the stock symbol, for example CAT. peers: a range of peer symbols, for example F4:F6.",
+    help="ticker: the stock symbol, for example CAT. peers: a range of peer symbols, for example L4:L7.",
 )
 def comps_table(ticker: str, peers: list) -> list:
     return desk.comps_table(ticker, peers)
@@ -91,15 +99,15 @@ def model_versions(name: str) -> list:
     description="The assumptions of one published version",
     help="name: the model name, for example CAT base. version: the version number, for example 1. Use 0 for the newest.",
 )
-def model_assumptions(name: str, version: int) -> list:
+def model_assumptions(name: str, version: float) -> list:
     return desk.model_assumptions(name, version)
 
 
 @addin.expose(
-    description="Value per share of one published version",
+    description="Value per share that one published version stored at its publish",
     help="name: the model name, for example CAT base. version: the version number, for example 1. Use 0 for the newest.",
 )
-def model_value(name: str, version: int) -> float:
+def model_value(name: str, version: float) -> float:
     return desk.model_value(name, version)
 
 
