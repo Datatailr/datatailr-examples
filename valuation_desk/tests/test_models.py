@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
 
@@ -14,13 +15,16 @@ CO = Inputs("TEST", 2025, revenue=1000.0, net_debt=425.0, shares=100.0)
 FOLDER = "valuation-desk/dev/models/cat-base/"
 
 
-def registry_record(version, wacc):
+def registry_record(version, wacc, **changes):
     """Return the JSON text of a CAT base record with this version and this WACC."""
-    return json.dumps({
+    record = {
         "name": "CAT base", "version": version, "ticker": "CAT",
         "assumptions": asdict(replace(BASE, wacc=wacc)), "inputs": asdict(CO),
+        "value_per_share": 15.0,
         "note": "", "author": "x", "created_at": "2026-12-21T09:30:00Z", "engine": "1.0.0",
-    })
+    }
+    record.update(changes)
+    return json.dumps(record)
 
 
 @pytest.fixture
@@ -81,10 +85,92 @@ def test_same_assumptions_write_nothing_and_return_the_newest_as_it_is(registry,
     assert store.get_text(FOLDER + "v0001.json") == before
 
 
-def test_going_back_to_old_assumptions_after_a_change_makes_a_new_version(registry):
+def test_going_back_to_old_assumptions_returns_the_old_version(registry):
     registry.publish("CAT base", "CAT", BASE, CO, "", "ana")
     registry.publish("CAT base", "CAT", replace(BASE, wacc=0.09), CO, "", "ana")
-    assert registry.publish("CAT base", "CAT", BASE, CO, "", "ana").version == 3
+    assert registry.publish("CAT base", "CAT", BASE, CO, "", "ana").version == 1
+    assert len(registry.versions("CAT base")) == 2
+
+
+def test_two_publish_cells_that_alternate_make_two_versions(registry, store):
+    """Two cells with one name recalculate in turn. They must not create versions without end."""
+    other = replace(BASE, wacc=0.09)
+    numbers = [registry.publish("CAT base", "CAT", a, CO, "", "ana").version
+               for a in (BASE, other) * 3]
+    assert numbers == [1, 2, 1, 2, 1, 2]
+    assert store.list(FOLDER) == [FOLDER + "v0001.json", FOLDER + "v0002.json"]
+
+
+def test_the_newest_matching_version_is_returned(registry, store):
+    registry.publish("CAT base", "CAT", BASE, CO, "", "ana")
+    store.put_text(FOLDER + "v0002.json", registry_record(version=2, wacc=0.10))
+    registry.publish("CAT base", "CAT", replace(BASE, wacc=0.09), CO, "", "ana")
+    assert registry.publish("CAT base", "CAT", BASE, CO, "", "ana").version == 2
+
+
+def test_publish_stores_the_value_per_share(registry, store):
+    version = registry.publish("CAT base", "CAT", BASE, CO, "", "ana")
+    assert version.value_per_share == pytest.approx(15.0)
+    assert json.loads(store.get_text(FOLDER + "v0001.json"))["value_per_share"] == pytest.approx(15.0)
+    assert registry.get("CAT base", 1).value_per_share == pytest.approx(15.0)
+
+
+def test_assumptions_that_cannot_be_valued_are_not_published(registry, store):
+    with pytest.raises(ValueError, match="^WACC must be greater than terminal growth.$"):
+        registry.publish("CAT base", "CAT", replace(BASE, wacc=0.01, terminal_growth=0.025), CO,
+                         "", "ana")
+    assert store.list(FOLDER) == []
+
+
+def test_a_record_without_a_field_that_has_a_default_still_matches(registry, store):
+    """A later engine adds a field with a default. The old record must not cause a new version."""
+    record = json.loads(registry_record(version=1, wacc=0.10))
+    del record["assumptions"]["years"]
+    store.put_text(FOLDER + "v0001.json", json.dumps(record))
+    assert registry.publish("CAT base", "CAT", replace(BASE, years=5), CO, "", "ana").version == 1
+    assert store.list(FOLDER) == [FOLDER + "v0001.json"]
+
+
+NEWER = ("CAT base v1 was published by engine 2.0.0. This add-in runs "
+         f"{valuation_desk.__version__}. Ask an administrator to deploy the newer add-in.")
+
+
+@pytest.mark.parametrize("change", [
+    {"assumptions": {**asdict(BASE), "beta": 1.1}},
+    {"inputs": {**asdict(CO), "sector": "machinery"}},
+    {"currency": "USD"},
+])
+def test_a_record_of_a_newer_engine_gets_one_sentence(registry, store, change):
+    store.put_text(FOLDER + "v0001.json", registry_record(version=1, wacc=0.10, engine="2.0.0",
+                                                          **change))
+    for call in (lambda: registry.get("CAT base", 1), lambda: registry.versions("CAT base"),
+                 lambda: registry.publish("CAT base", "CAT", BASE, CO, "", "ana")):
+        with pytest.raises(ValueError, match=f"^{re.escape(NEWER)}$"):
+            call()
+
+
+def test_a_record_with_damaged_assumptions_is_damaged(registry, store):
+    record = json.loads(registry_record(version=1, wacc=0.10))
+    del record["assumptions"]["wacc"]
+    store.put_text(FOLDER + "v0001.json", json.dumps(record))
+    with pytest.raises(ValueError, match="v0001.json is damaged. Ask an administrator to remove it."):
+        registry.get("CAT base")
+    store.put_text(FOLDER + "v0001.json", registry_record(version=1, wacc=0.10, value_per_share="x"))
+    with pytest.raises(ValueError, match="v0001.json is damaged."):
+        registry.get("CAT base")
+
+
+def test_names_compare_the_version_number_not_the_text(registry, store):
+    store.put_text(FOLDER + "v2.json", registry_record(version=2, wacc=0.10, name="CAT base"))
+    store.put_text(FOLDER + "v10.json", registry_record(version=10, wacc=0.09, name="cat BASE"))
+    assert registry.names() == ["CAT base"]
+
+
+def test_a_name_in_another_script_is_kept(registry, store):
+    version = registry.publish("Модель Ω 1", "CAT", BASE, CO, "", "ana")
+    assert version.name == "Модель Ω 1"
+    assert store.exists("valuation-desk/dev/models/модель-ω-1/v0001.json")
+    assert [v.version for v in registry.versions("модель ω 1")] == [1]
 
 
 def test_different_inputs_or_ticker_make_a_new_version(registry):
@@ -98,7 +184,7 @@ def test_record_fields_and_formats(registry, store):
     record = json.loads(store.get_text(FOLDER + "v0001.json"))
     assert record == {
         "name": "CAT base", "version": 1, "ticker": "CAT",
-        "assumptions": asdict(BASE), "inputs": asdict(CO),
+        "assumptions": asdict(BASE), "inputs": asdict(CO), "value_per_share": pytest.approx(15.0),
         "note": "first", "author": "ana", "created_at": "2026-12-21T09:30:00Z",
         "engine": valuation_desk.__version__,
     }
