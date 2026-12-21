@@ -1,0 +1,5 @@
+{
+  "as_of": "2026-12-18",
+  "source": "Daily close from stockanalysis.com. The file is an example and can be out of date.",
+  "prices": {"AGCO": 95.46, "CAT": 571.11, "CMI": 433.24, "DE": 622.73, "OSK": 133.51, "PCAR": 103.61, "TEX": 57.92}
+}
