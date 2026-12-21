@@ -1,10 +1,12 @@
 """Tests for the SEC client. No test uses the network."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from valuation_desk.common.sec import SecClient
+from valuation_desk.tests.conftest import FakeResponse
 from valuation_desk.common.store import MemoryStore
 
 
@@ -92,3 +94,77 @@ def test_requests_are_spaced(client, clock, sleeps):
     clock.advance(seconds=0.05)
     client.company_facts("DE")
     assert sleeps.pauses == [pytest.approx(0.2), pytest.approx(0.15)]
+
+
+def _answer(client, status, only):
+    """Make every URL that contains `only` answer with `status`. Other URLs work as before."""
+    original = client._get
+
+    def get(url, headers=None, timeout=None):
+        if only in url:
+            return FakeResponse(status, {})
+        return original(url, headers=headers, timeout=timeout)
+
+    client._get = get
+
+
+def _list_down(client):
+    """Make only the ticker list fail with the 403 that the SEC sends on a rate limit."""
+    _answer(client, 403, "company_tickers.json")
+
+
+def test_built_in_list_is_the_last_fallback(client, sec):
+    _list_down(client)
+    assert client.cik("cat") == "0000018230"
+
+
+def test_built_in_list_is_loaded_once(client, sec, monkeypatch):
+    _list_down(client)
+    reads = []
+    original = Path.read_text
+    monkeypatch.setattr(Path, "read_text",
+                        lambda self, *a, **k: reads.append(self) or original(self, *a, **k))
+    client.cik("CAT")
+    client.cik("DE")
+    assert len(reads) == 1
+
+
+def test_ticker_missing_from_every_list(client, sec):
+    _list_down(client)
+    with pytest.raises(ValueError,
+                       match="SEC is not reachable and ZZZZ is not in the built-in company list."):
+        client.cik("zzzz")
+
+
+def test_built_in_list_is_not_used_when_the_list_is_available(client, sec):
+    sec.TICKERS = {"0": {"cik_str": 1, "ticker": "AAA", "title": "A"}}
+    with pytest.raises(ValueError, match="Ticker CAT is not in the SEC company list."):
+        client.cik("CAT")
+
+
+def test_facts_come_back_when_only_the_list_is_down(client, sec):
+    _list_down(client)
+    assert client.company_facts("CAT")["cik"] == 18230
+
+
+def test_reply_that_is_not_json_is_a_network_error(client, sec, break_network):
+    class Broken(FakeResponse):
+        def json(self):
+            raise json.JSONDecodeError("bad", "", 0)
+
+    client._get = lambda url, headers=None, timeout=None: Broken(200, {})
+    with pytest.raises(ValueError, match="SEC is not reachable and CAT is not in the cache."):
+        client.company_facts("CAT")
+
+
+def test_cache_file_that_is_not_json_is_a_miss(client, store, calls):
+    store.put_text("valuation-desk/dev/sec/facts/CAT.json", "{not json")
+    assert client.company_facts("CAT")["cik"] == 18230
+    assert calls["facts"] == 1
+
+
+def test_unknown_company_facts_are_not_cached(client, sec, store, calls):
+    _answer(client, 404, "companyfacts")
+    with pytest.raises(ValueError, match="SEC has no filing data for CAT."):
+        client.company_facts("CAT")
+    assert not store.exists("valuation-desk/dev/sec/facts/CAT.json")
