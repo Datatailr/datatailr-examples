@@ -160,3 +160,28 @@ def jpm() -> dict:
 def cmi() -> dict:
     """Trimmed SEC company facts of Cummins, which reports debt with lease obligations."""
     return _load_facts("CMI")
+
+
+@pytest.fixture
+def fixture_sec():
+    """Return a function that builds a SecClient which serves the committed fixtures, offline."""
+    from valuation_desk.common.sec import BUILT_IN_TICKERS, SecClient
+
+    ciks = json.loads(BUILT_IN_TICKERS.read_text())
+    tickers = {str(i): {"cik_str": int(cik), "ticker": ticker, "title": ticker}
+               for i, (ticker, cik) in enumerate(ciks.items())}
+    by_cik = {f"{int(cik):010d}": ticker for ticker, cik in ciks.items()
+              if (FIXTURE_DIR / f"{ticker}.json").is_file()}
+
+    def get(url, headers=None, timeout=None):
+        if url.endswith("company_tickers.json"):
+            return FakeResponse(200, tickers)
+        cik = url.rsplit("CIK", 1)[1].removesuffix(".json")
+        if cik not in by_cik:
+            return FakeResponse(404, {})
+        return FakeResponse(200, _load_facts(by_cik[cik]))
+
+    def build(store, environment: str = "dev") -> SecClient:
+        return SecClient(store, environment=environment, get=get, min_interval_s=0)
+
+    return build

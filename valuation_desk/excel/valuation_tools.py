@@ -1,0 +1,115 @@
+"""The Valuation Desk add-in. Each Excel function calls the function of the same name in desk.py."""
+
+from datatailr.excel import Addin
+
+from valuation_desk.common import desk
+
+addin = Addin("Valuation", "Company valuation from SEC filings")
+
+
+@addin.expose(
+    description="Fiscal years of a company: revenue, EBIT, D&A, capex, tax rate and net income",
+    help="ticker: the stock symbol, for example CAT. years: how many fiscal years to show, for example 6.",
+)
+def financials(ticker: str, years: int) -> list:
+    return desk.financials(ticker, years)
+
+
+@addin.expose(
+    description="Snapshot close price of a share in USD",
+    help="ticker: the stock symbol, for example CAT.",
+)
+def price(ticker: str) -> float:
+    return desk.price(ticker)
+
+
+@addin.expose(
+    description="Date of the price snapshot",
+    help="This function has no parameter. Example: =VALUATION.PRICEDATE().",
+)
+def price_date() -> str:
+    return desk.price_date()
+
+
+@addin.expose(
+    description="Starting DCF assumptions that come from the filings of a company",
+    help="ticker: the stock symbol, for example CAT.",
+)
+def base_assumptions(ticker: str) -> list:
+    return desk.base_assumptions(ticker)
+
+
+@addin.expose(
+    description="DCF projection with the value summary",
+    help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C12.",
+)
+def dcf_table(ticker: str, assumptions: list) -> list:
+    return desk.dcf_table(ticker, assumptions)
+
+
+@addin.expose(
+    description="DCF value per share in USD",
+    help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C12.",
+)
+def dcf_value(ticker: str, assumptions: list) -> float:
+    return desk.dcf_value(ticker, assumptions)
+
+
+@addin.expose(
+    description="DCF value per share for a grid of WACC and terminal growth",
+    help="ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. waccs: a range of discount rates, for example E4:E8. growths: a range of terminal growth rates, for example F3:J3.",
+)
+def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) -> list:
+    return desk.dcf_sensitivity(ticker, assumptions, waccs, growths)
+
+
+@addin.expose(
+    description="Peer multiples and the value per share that they imply",
+    help="ticker: the stock symbol, for example CAT. peers: a range of peer symbols, for example F4:F6.",
+)
+def comps_table(ticker: str, peers: list) -> list:
+    return desk.comps_table(ticker, peers)
+
+
+@addin.expose(
+    description="Publish the assumptions as a new version of a named model",
+    help="name: the model name, for example CAT base. ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. note: a short comment, for example Higher WACC.",
+)
+def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
+    return desk.publish_model(name, ticker, assumptions, note)
+
+
+@addin.expose(
+    description="Every published version of a model",
+    help="name: the model name, for example CAT base.",
+)
+def model_versions(name: str) -> list:
+    return desk.model_versions(name)
+
+
+@addin.expose(
+    description="The assumptions of one published version",
+    help="name: the model name, for example CAT base. version: the version number, for example 1. Use 0 for the newest.",
+)
+def model_assumptions(name: str, version: int) -> list:
+    return desk.model_assumptions(name, version)
+
+
+@addin.expose(
+    description="Value per share of one published version",
+    help="name: the model name, for example CAT base. version: the version number, for example 1. Use 0 for the newest.",
+)
+def model_value(name: str, version: int) -> float:
+    return desk.model_value(name, version)
+
+
+@addin.expose(
+    description="Version of the valuation code",
+    help="This function has no parameter. Example: =VALUATION.ENGINEVERSION().",
+)
+def engine_version() -> str:
+    return desk.engine_version()
+
+
+def main(port=8080, ws_port=8000):
+    addin.run(port, ws_port)
