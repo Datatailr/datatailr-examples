@@ -1,12 +1,15 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 
 import pytest
 
 from valuation_desk.common.dcf import (
     Assumptions,
     Inputs,
+    NewerRecord,
+    assumptions_from_record,
     assumptions_from_rows,
     assumptions_to_rows,
+    inputs_from_record,
     run_dcf,
     sensitivity,
 )
@@ -58,7 +61,7 @@ def test_share_count_must_be_positive():
 
 
 def test_needs_one_forecast_year():
-    with pytest.raises(ValueError, match="The model needs at least one forecast year."):
+    with pytest.raises(ValueError, match="^years must be a whole number from 1 to 50.$"):
         run_dcf(CO, replace(BASE, years=0))
 
 
@@ -77,7 +80,84 @@ def test_rows_from_excel_style_input():
     assert a == BASE and isinstance(a.years, int)
 
 
+def _rows_with(key, value):
+    """Return the rows of BASE with one value replaced."""
+    return [[key, value] if r[0] == key else r for r in assumptions_to_rows(BASE)]
+
+
 def test_non_number_value_is_rejected():
-    rows = [["wacc", "high"] if r[0] == "wacc" else r for r in assumptions_to_rows(BASE)]
-    with pytest.raises(ValueError, match="The assumption wacc must be a number."):
+    for value in ("high", None, float("nan"), float("inf"), True):
+        with pytest.raises(ValueError, match="^wacc must be a number.$"):
+            assumptions_from_rows(_rows_with("wacc", value))
+
+
+PERCENT_HINT = "Type 0.085 for 8.5 percent."
+
+
+@pytest.mark.parametrize("key", ["revenue_growth", "ebit_margin", "tax_rate", "da_pct",
+                                 "capex_pct", "nwc_pct", "wacc", "terminal_growth"])
+def test_each_rate_must_be_a_fraction(key):
+    for value in (8.5, 1.0, -1.0, -3.0):
+        with pytest.raises(ValueError, match=f"^{key} must be a fraction between -1 and 1. {PERCENT_HINT}$"):
+            assumptions_from_rows(_rows_with(key, value))
+
+
+def test_wacc_must_be_above_zero():
+    for value in (0.0, -0.05):
+        with pytest.raises(ValueError, match=f"^wacc must be above 0. {PERCENT_HINT}$"):
+            run_dcf(CO, replace(BASE, wacc=value, terminal_growth=-0.5))
+
+
+def test_tax_rate_must_not_be_negative():
+    with pytest.raises(ValueError, match="^tax_rate must not be negative.$"):
+        assumptions_from_rows(_rows_with("tax_rate", -0.1))
+
+
+def test_years_must_be_a_whole_number_from_1_to_50():
+    for value in (0, 0.0, 2.9, 51, 2000, 1e6, -1):
+        with pytest.raises(ValueError, match="^years must be a whole number from 1 to 50.$"):
+            assumptions_from_rows(_rows_with("years", value))
+    assert assumptions_from_rows(_rows_with("years", 50.0)).years == 50
+    with pytest.raises(ValueError, match="^years must be a whole number from 1 to 50.$"):
+        run_dcf(CO, replace(BASE, years=2000))
+
+
+def test_run_dcf_checks_the_same_rules_as_the_rows():
+    with pytest.raises(ValueError, match=f"^wacc must be a fraction between -1 and 1. {PERCENT_HINT}$"):
+        run_dcf(CO, replace(BASE, wacc=8.5))
+    with pytest.raises(ValueError, match="^revenue_growth must be a number.$"):
+        run_dcf(CO, replace(BASE, revenue_growth=float("nan")))
+    assert run_dcf(CO, replace(BASE, years=1.0)).years == [2026]
+
+
+def test_a_value_without_a_key_is_refused():
+    rows = assumptions_to_rows(BASE) + [[None, 0.3]]
+    with pytest.raises(ValueError, match="^An assumption value has no key.$"):
         assumptions_from_rows(rows)
+    with pytest.raises(ValueError, match="^An assumption value has no key.$"):
+        assumptions_from_rows(assumptions_to_rows(BASE) + [["  ", 0.3]])
+
+
+def test_a_key_that_appears_twice_is_refused():
+    rows = assumptions_to_rows(BASE) + [[" WACC ", 0.09]]
+    with pytest.raises(ValueError, match="^The assumption wacc is in the range twice.$"):
+        assumptions_from_rows(rows)
+
+
+def test_record_readers_use_defaults_and_refuse_damage():
+    record = {f: v for f, v in asdict(BASE).items() if f != "years"}
+    assert assumptions_from_record(record) == replace(BASE, years=5)
+    assert inputs_from_record(asdict(CO)) == CO
+    for damaged in ("text", None, [1], {k: v for k, v in asdict(BASE).items() if k != "wacc"}):
+        with pytest.raises(ValueError, match="^The model record is damaged.$"):
+            assumptions_from_record(damaged)
+    with pytest.raises(ValueError, match="^The model record is damaged.$"):
+        inputs_from_record({k: v for k, v in asdict(CO).items() if k != "shares"})
+
+
+def test_record_readers_name_an_unknown_field():
+    with pytest.raises(NewerRecord, match="^unknown field beta$"):
+        assumptions_from_record({**asdict(BASE), "beta": 1.1})
+    with pytest.raises(NewerRecord, match="^unknown field sector$"):
+        inputs_from_record({**asdict(CO), "sector": "x"})
+    assert issubclass(NewerRecord, ValueError)

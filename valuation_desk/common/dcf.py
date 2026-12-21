@@ -10,16 +10,26 @@ These terms are used below:
 - Enterprise value is the value of the whole business. Equity value belongs to the shareholders.
 
 All money amounts use one unit, for example USD millions. Shares use the same scale.
+
+The cash flow of each forecast year falls at the end of that year. The value is as of the last
+fiscal year end, which is the date of the newest annual report.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+import math
+from dataclasses import MISSING, dataclass, fields
+
+MAX_YEARS = 50
+PERCENT_HINT = "Type 0.085 for 8.5 percent."
 
 
 @dataclass(frozen=True)
 class Assumptions:
-    """The forecast assumptions. Every rate is a fraction, so 0.10 means 10 percent."""
+    """The forecast assumptions. Every rate is a fraction, so 0.10 means 10 percent.
+
+    A field that a later engine adds must have a default, so that older records still load.
+    """
 
     revenue_growth: float
     ebit_margin: float
@@ -34,7 +44,10 @@ class Assumptions:
 
 @dataclass(frozen=True)
 class Inputs:
-    """The facts about the company at the last reported fiscal year."""
+    """The facts about the company at the last reported fiscal year.
+
+    A field that a later engine adds must have a default, so that older records still load.
+    """
 
     ticker: str
     fiscal_year: int
@@ -59,19 +72,16 @@ class DcfResult:
 
 def run_dcf(inputs: Inputs, a: Assumptions) -> DcfResult:
     """Project the cash flows and discount them to a value per share."""
+    check_assumptions(a)
     if inputs.shares <= 0:
         raise ValueError("The share count must be greater than zero.")
-    if a.years < 1:
-        raise ValueError("The model needs at least one forecast year.")
-    if a.wacc <= a.terminal_growth:
-        raise ValueError("WACC must be greater than terminal growth.")
 
     years: list[int] = []
     revenues: list[float] = []
     fcffs: list[float] = []
     pv_fcff = 0.0
     previous = inputs.revenue
-    for t in range(1, a.years + 1):
+    for t in range(1, int(a.years) + 1):
         revenue = previous * (1 + a.revenue_growth)
         fcff = revenue * (a.ebit_margin * (1 - a.tax_rate) + a.da_pct - a.capex_pct) - a.nwc_pct * (
             revenue - previous
@@ -119,6 +129,35 @@ def assumptions_to_rows(a: Assumptions) -> list:
     return [[f.name, getattr(a, f.name)] for f in fields(Assumptions)]
 
 
+def check_value(key: str, value: object) -> None:
+    """Raise a sentence if one assumption value is outside its range.
+
+    Every rate is a fraction above -1 and below 1. The WACC is above 0 and the tax rate is not
+    negative. The year count is a whole number from 1 to 50.
+    """
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value)):
+        raise ValueError(f"{key} must be a number.")
+    if key == "years":
+        if value != int(value) or not 1 <= value <= MAX_YEARS:
+            raise ValueError(f"years must be a whole number from 1 to {MAX_YEARS}.")
+        return
+    if not -1 < value < 1:
+        raise ValueError(f"{key} must be a fraction between -1 and 1. {PERCENT_HINT}")
+    if key == "wacc" and value <= 0:
+        raise ValueError(f"wacc must be above 0. {PERCENT_HINT}")
+    if key == "tax_rate" and value < 0:
+        raise ValueError("tax_rate must not be negative.")
+
+
+def check_assumptions(a: Assumptions) -> None:
+    """Raise a sentence if a value is outside its range or the WACC is not above the growth."""
+    for f in fields(Assumptions):
+        check_value(f.name, getattr(a, f.name))
+    if a.wacc <= a.terminal_growth:
+        raise ValueError("WACC must be greater than terminal growth.")
+
+
 def assumptions_from_rows(rows: list) -> Assumptions:
     """Read assumptions from [key, value] rows, as Excel sends them.
 
@@ -126,25 +165,55 @@ def assumptions_from_rows(rows: list) -> Assumptions:
     float, so the year count is converted to an integer.
     """
     names = [f.name for f in fields(Assumptions)]
-    values: dict[str, float] = {}
+    values: dict[str, object] = {}
     for row in rows:
         key = row[0] if len(row) > 0 else None
         value = row[1] if len(row) > 1 else None
         if _is_empty(key) and _is_empty(value):
             continue
+        if _is_empty(key):
+            raise ValueError("An assumption value has no key.")
         key = str(key).strip().lower()
         if key not in names:
             raise ValueError(f"Unknown assumption: {key}.")
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError(f"The assumption {key} must be a number.")
+        if key in values:
+            raise ValueError(f"The assumption {key} is in the range twice.")
         values[key] = value
     required = [n for n in names if n != "years"]
     for name in required:
         if name not in values:
             raise ValueError(f"Missing assumption: {name}.")
-    if "years" in values:
-        values["years"] = int(values["years"])
-    return Assumptions(**values)
+    assumptions = Assumptions(**values)
+    check_assumptions(assumptions)
+    return Assumptions(**{**values, "years": int(assumptions.years)})
+
+
+class NewerRecord(ValueError):
+    """A saved record has a field that this engine does not know. A newer engine wrote it."""
+
+
+def assumptions_from_record(data: dict) -> Assumptions:
+    """Read the assumptions of a saved model record. A missing field takes its default."""
+    return _from_record(Assumptions, data)
+
+
+def inputs_from_record(data: dict) -> Inputs:
+    """Read the company inputs of a saved model record. A missing field takes its default."""
+    return _from_record(Inputs, data)
+
+
+def _from_record(kind: type, data: object):
+    damaged = ValueError("The model record is damaged.")
+    if not isinstance(data, dict):
+        raise damaged
+    known = {f.name for f in fields(kind)}
+    for key in data:
+        if key not in known:
+            raise NewerRecord(f"unknown field {key}")
+    for f in fields(kind):
+        if f.name not in data and f.default is MISSING and f.default_factory is MISSING:
+            raise damaged
+    return kind(**data)
 
 
 def _is_empty(cell: object) -> bool:
