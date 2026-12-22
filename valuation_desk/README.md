@@ -72,6 +72,41 @@ Each formula below spills. This means that Excel writes the result into the cell
 7. To list the versions, type `=VALUATION.MODELVERSIONS(B28)` in B31. The reference to the publish cell makes Excel refresh the list after each publish. The result has five columns, from B to F, and one row for each version under a header row. With one version, it fills B31:F32.
 8. To load version 1, type `=VALUATION.MODELASSUMPTIONS("CAT base",1)` in H31. It fills H31:I39. Type `=VALUATION.MODELVALUE("CAT base",1)` in K31 to see its value per share.
 
+## The workbook
+
+The file `valuation_desk/workbook/Valuation Desk.xlsx` is a demo workbook for the add-in. It values Cummins (`CMI`) and holds the saved results of its last calculation.
+
+To use it:
+
+1. Load the add-in first, as "How to load the add-in in Excel" describes.
+2. Open the file in the same Excel. Excel cannot calculate the `VALUATION` formulas without the add-in.
+
+| Sheet | Content |
+| --- | --- |
+| Summary | The ticker, the price, the values per share of the DCF and the comps, and a chart |
+| Assumptions | The starting assumptions, the values that the desk uses, and the peers |
+| Financials | Six fiscal years and a chart of revenue and EBIT, which is profit before interest and tax |
+| DCF | The value per share, the DCF table and a 5 by 5 sensitivity grid around the current assumptions |
+| Comps | The comps table |
+| Versions | The publish cells, the list of versions, and the stored value and assumptions of one version |
+
+These are the inputs:
+
+- The ticker is in `Summary!B2`. Each sheet reads it from there.
+- The peers are in `Assumptions!H5:H8`. The file holds `CAT`, `OSK`, `TEX` and `AGCO`.
+- The assumptions are in column C of the Assumptions sheet. A number that you type replaces the starting value and shows in blue.
+- To go back to the starting value in row 11, type `=F11` in C11. Use the same pattern for the other rows.
+- The version to open is in `Versions!H3`. The number 0 means the newest version.
+
+To publish a model version, use the Versions sheet:
+
+1. Type a model name in B3 and a note in B4.
+2. Type `yes` in B5.
+3. Read the result in B6.
+4. Type `no` in B5. While B5 is `yes`, each change of the assumptions publishes a new version.
+
+The script `valuation_desk/workbook/build_workbook.js` made the file with Office.js, the JavaScript library for Excel. It runs in a new blank workbook that has the add-in loaded, so it needs Excel and cannot run from Python.
+
 ## How to deploy
 
 You need the `datatailr` Python package and a login to your Datatailr cluster. Install the requirements first:
@@ -158,6 +193,7 @@ valuation_desk/
 ├── common/              # the SEC client, fundamentals, DCF, comps, prices, model registry
 │   └── sample_data/     # the built-in ticker list and the dated price file
 ├── excel/               # the add-in: thin wrappers around common/desk.py
+├── workbook/            # the demo workbook and the script that builds it
 └── tests/
 ```
 
