@@ -2,8 +2,8 @@
 //
 // Run `buildWorkbook()` in a new blank workbook that has the Valuation Desk Tools
 // add-in loaded. Script Lab is one place to run it. The script renames the first
-// sheet to Summary and adds five sheets. Each formula uses the VALUATION functions,
-// and Excel stores them as formulas that spill.
+// sheet to Summary and adds five sheets. The sheets call the VALUATION functions of
+// the add-in, and Excel stores those calls as formulas that spill.
 
 const INK = "#1F3864";
 const INPUT_FONT = "#0000FF";
@@ -100,8 +100,8 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     formula(summary, "B8", `=IFERROR(B7/B3-1,"")`);
     formula(summary, "B9", `=VALUATION.FACTSDATE(B2)`);
     formula(summary, "B10", `=VALUATION.ENGINEVERSION()`);
-    put(summary, "C2", [["Type another ticker to value another company."]]);
-    put(summary, "C3", [["Snapshot price. Type a price in B3 to replace it."]]);
+    put(summary, "C2", [["Type another ticker to value another company. Then change the peers and the model name too."]]);
+    put(summary, "C3", [["This price comes from a dated price file. Type a price in B3 to replace it."]]);
     note(summary, "C2:C3");
     put(summary, "A12:D12", [["Value per share (USD)", "Low", "Middle", "High"]]);
     header(summary, "A12:D12");
@@ -133,9 +133,11 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
 
     // Assumptions
     title(assumptions, "Assumptions",
-      "Each value starts from the SEC filings of the company. Type a number in column C to replace it. A typed number shows in blue.");
+      "Growth, margin, tax, depreciation and capital spending start from the SEC filings. The other four values start from common defaults.");
+    put(assumptions, "A3", [["Type a number in column C to replace a value. A typed number shows in blue."]]);
+    note(assumptions, "A3");
     put(assumptions, "A4:C4", [["Assumption", "Key", "Value"]]);
-    put(assumptions, "E4:F4", [["Starting assumptions from the filings", ""]]);
+    put(assumptions, "E4:F4", [["Starting assumptions", ""]]);
     put(assumptions, "H4", [["Peers"]]);
     header(assumptions, "A4:C4");
     header(assumptions, "E4:F4");
@@ -166,7 +168,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
 
     // DCF
     title(dcf, "Discounted cash flow");
-    put(dcf, "D2", [["Amounts are in USD millions. The value is as of the last fiscal year end."]]);
+    put(dcf, "D2", [["Table amounts are in USD millions, and shares are in millions. The value is as of the last fiscal year end."]]);
     note(dcf, "D2");
     put(dcf, "B2", [["Value per share (USD)"]]);
     label(dcf, "B2");
@@ -197,7 +199,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
 
     // Comps
     title(comps, "Comparable companies",
-      "The peers are in Assumptions!H5. Market cap and enterprise value are in USD millions.");
+      "The peers are in Assumptions!H5:H8. Market cap and enterprise value are in USD millions.");
     formula(comps, "B4", `=VALUATION.COMPSTABLE(${TICKER},Assumptions!$H$5:$H$${4 + peers.length})`);
     header(comps, "B4:H4");
     comps.getRange("C4:H4").format.horizontalAlignment = "Right";
@@ -207,14 +209,14 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
 
     // Versions
     title(versions, "Model versions",
-      "A published version keeps its assumptions and its value. Nobody can change it later.");
+      "A published version keeps its assumptions and its value. The desk does not change a published version.");
     put(versions, "A3:A6", [["Model name"], ["Note"], ["Publish (yes or no)"], ["Publish result"]]);
     label(versions, "A3:A6");
     put(versions, "B3:B5", [[name], ["Base case"], ["no"]]);
     input(versions, "B3:B5");
     formula(versions, "B6",
-      `=IF(LOWER(TRIM(B5))="yes",VALUATION.PUBLISHMODEL(B3,${TICKER},${ASSUMPTIONS},B4),"Not published. Type yes in B5 to publish.")`);
-    put(versions, "A7", [["While B5 is yes, each change of the assumptions publishes a new version. Type no before you change them again."]]);
+      `=IF(LOWER(TRIM(B5))="yes",VALUATION.PUBLISHMODEL(B3,${TICKER},${ASSUMPTIONS},B4),"Publishing is off. Type yes in B5 to publish.")`);
+    put(versions, "A7", [["While B5 is yes, a change of the assumptions publishes a new version. Type no before you change them again."]]);
     note(versions, "A7");
     put(versions, "A9", [["Published versions"]]);
     label(versions, "A9");

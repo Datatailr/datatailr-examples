@@ -1,4 +1,3 @@
 datatailr>=0.2.16
 requests
-openpyxl
 pytest
