@@ -101,7 +101,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     formula(summary, "B9", `=VALUATION.FACTSDATE(B2)`);
     formula(summary, "B10", `=VALUATION.ENGINEVERSION()`);
     put(summary, "C2", [["Type another ticker to value another company. Then change the peers and the model name too."]]);
-    put(summary, "C3", [["This price comes from a dated price file. Type a price in B3 to replace it."]]);
+    put(summary, "C3", [["The starting price comes from a dated price file. Type a price in B3 to replace it."]]);
     note(summary, "C2:C3");
     put(summary, "A12:D12", [["Value per share (USD)", "Low", "Middle", "High"]]);
     header(summary, "A12:D12");
@@ -168,7 +168,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
 
     // DCF
     title(dcf, "Discounted cash flow");
-    put(dcf, "D2", [["Table amounts are in USD millions, and shares are in millions. The value is as of the last fiscal year end."]]);
+    put(dcf, "D2", [["Table amounts are in USD millions, and shares are in millions. The value per share is in USD, as of the last fiscal year end."]]);
     note(dcf, "D2");
     put(dcf, "B2", [["Value per share (USD)"]]);
     label(dcf, "B2");
@@ -216,7 +216,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     input(versions, "B3:B5");
     formula(versions, "B6",
       `=IF(LOWER(TRIM(B5))="yes",VALUATION.PUBLISHMODEL(B3,${TICKER},${ASSUMPTIONS},B4),"Publishing is off. Type yes in B5 to publish.")`);
-    put(versions, "A7", [["While B5 is yes, a change of the assumptions publishes a new version. Type no before you change them again."]]);
+    put(versions, "A7", [["While B5 is yes, a change of the assumptions publishes a new version, unless a version with the same content exists. Type no before you change them again."]]);
     note(versions, "A7");
     put(versions, "A9", [["Published versions"]]);
     label(versions, "A9");
