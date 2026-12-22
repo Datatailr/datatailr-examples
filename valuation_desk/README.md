@@ -144,6 +144,8 @@ python -m valuation_desk.admin.precache
 
 The first command deploys the job `Valuation Desk Tools`. The second command downloads the SEC data of Caterpillar and its four peers into blob storage. It prints one line for each ticker, either cached or skipped with a reason. You can add tickers after the command. An environment is a separate copy of the platform, such as `dev` or `pre`. To fill another environment, pass `--environment pre`. The default is `dev`.
 
+The launcher starts one copy of the add-in for each user. A running copy keeps its job version after a new deploy. To move your copy to the new job version, stop it with `dt job stop valuation-desk-tools-<your user name> -e dev`. Then start "Valuation Desk Tools" again from the launcher.
+
 ## How to load the add-in in Excel
 
 Each user runs their own copy of the add-in. So the author of a model version is the Excel user who published it.

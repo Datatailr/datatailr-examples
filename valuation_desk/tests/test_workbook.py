@@ -101,6 +101,20 @@ def test_the_assumption_keys_are_the_fields_of_the_dcf():
     assert keys == [field.name for field in fields(Assumptions)]
 
 
+def test_the_exit_multiple_row_reads_the_starting_assumptions():
+    # Row 14 must stay empty with engine 1.0.0, which returns nine starting rows.
+    cells = _cells("Assumptions")
+    assert cells["A14"][0].startswith('IF(E14="","",')
+    assert cells["B14"][0] == 'IF(E14="","",E14)'
+    assert cells["C14"][0] == 'IF(E14="","",F14)'
+
+
+def test_the_formulas_send_the_assumption_rows_5_to_14():
+    dcf = _cells("DCF")
+    formulas = [dcf["C2"][0], dcf["B4"][0], dcf["C20"][0], _cells("Versions")["B6"][0]]
+    assert all("Assumptions!$B$5:$C$14" in formula for formula in formulas)
+
+
 def test_the_workbook_uses_every_exposed_function_and_no_other():
     assert _plain(_used_functions()) == _plain(_exposed_functions())
 
