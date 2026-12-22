@@ -9,7 +9,7 @@ const INK = "#1F3864";
 const INPUT_FONT = "#0000FF";
 const INPUT_FILL = "#FFF9E5";
 const NOTE_FONT = "#595959";
-const ASSUMPTIONS = "Assumptions!$B$5:$C$13";
+const ASSUMPTIONS = "Assumptions!$B$5:$C$14";
 const TICKER = "Summary!$B$2";
 
 // One row for each assumption: the label for the banker, then the key of the add-in.
@@ -24,6 +24,9 @@ const ASSUMPTION_ROWS = [
   ["Terminal growth", "terminal_growth"],
   ["Projection years", "years"],
 ];
+// Row 14 holds the exit multiple, which engine 1.1.0 adds. Its label, key and value come from the
+// starting assumptions, so the row stays empty with engine 1.0.0 and the workbook works with both.
+const EXIT_MULTIPLE_LABEL = "Exit multiple of EBITDA (0 uses terminal growth)";
 
 async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO"], modelName = "") {
   const name = modelName || `${ticker} base`;
@@ -133,7 +136,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
 
     // Assumptions
     title(assumptions, "Assumptions",
-      "Growth, margin, tax, depreciation and capital spending start from the SEC filings. The other four values start from common defaults.");
+      "Growth, margin, tax, depreciation and capital spending start from the SEC filings. The other values start from common defaults.");
     put(assumptions, "A3", [["Type a number in column C to replace a value. A typed number shows in blue."]]);
     note(assumptions, "A3");
     put(assumptions, "A4:C4", [["Assumption", "Key", "Value"]]);
@@ -145,8 +148,9 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     put(assumptions, "A5:B13", ASSUMPTION_ROWS);
     formula(assumptions, "E5", `=VALUATION.BASEASSUMPTIONS(${TICKER})`);
     assumptions.getRange("C5:C13").formulas = ASSUMPTION_ROWS.map((_, i) => [`=F${5 + i}`]);
-    assumptions.getRange("C5:C13").format.fill.color = INPUT_FILL;
-    const typed = assumptions.getRange("C5:C13").conditionalFormats.add(Excel.ConditionalFormatType.custom);
+    assumptions.getRange("A14:C14").formulas = [[`=IF(E14="","","${EXIT_MULTIPLE_LABEL}")`, '=IF(E14="","",E14)', '=IF(E14="","",F14)']];
+    assumptions.getRange("C5:C14").format.fill.color = INPUT_FILL;
+    const typed = assumptions.getRange("C5:C14").conditionalFormats.add(Excel.ConditionalFormatType.custom);
     typed.custom.rule.formula = "=NOT(ISFORMULA(C5))";
     typed.custom.format.font.color = INPUT_FONT;
     put(assumptions, `H5:H${4 + peers.length}`, peers.map((peer) => [peer]));
@@ -179,7 +183,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     label(dcf, "B5:B14");
     put(dcf, "B17", [["Sensitivity: value per share (USD)"]]);
     label(dcf, "B17");
-    put(dcf, "B18", [["WACC goes down the rows. Terminal growth goes across the columns."]]);
+    put(dcf, "B18", [["WACC goes down the rows. Terminal growth goes across the columns. With an exit multiple above 0, terminal growth does not change the value."]]);
     note(dcf, "B18");
     put(dcf, "B19", [["WACC / growth"]]);
     dcf.getRange("C19:G19").formulas = [["=E19-0.01", "=E19-0.005", "=Assumptions!$C$12", "=E19+0.005", "=E19+0.01"]];
@@ -194,7 +198,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
       maximum: { type: Excel.ConditionalFormatColorCriterionType.highestValue, color: "#63BE7B" },
     };
     width(dcf, "A:A", 20);
-    width(dcf, "B:B", 150);
+    width(dcf, "B:B", 240);
     width(dcf, "C:L", 80);
 
     // Comps
@@ -254,6 +258,8 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     await format(assumptions, "F5:F12", "0.0%");
     await format(assumptions, "C13", "0");
     await format(assumptions, "F13", "0");
+    await format(assumptions, "C14", '0.0"x"');
+    await format(assumptions, "F14", '0.0"x"');
     await format(financials, "A5:A10", "0");
     await format(financials, "B5:E10", "#,##0");
     await format(financials, "F5:F10", "0.0%");
@@ -272,6 +278,7 @@ async function buildWorkbook(ticker = "CMI", peers = ["CAT", "OSK", "TEX", "AGCO
     await format(versions, "H4", "0.00");
     await format(versions, "H7:H14", "0.0%");
     await format(versions, "H15", "0");
+    await format(versions, "H16", '0.0"x"');
     await context.sync();
 
     // Charts

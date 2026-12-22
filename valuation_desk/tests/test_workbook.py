@@ -97,7 +97,7 @@ def test_the_demo_inputs_are_in_place():
 
 def test_the_assumption_keys_are_the_fields_of_the_dcf():
     cells = _cells("Assumptions")
-    keys = [cells[f"B{row}"][1] for row in range(5, 14)]
+    keys = [cells[f"B{row}"][1] for row in range(5, 15)]
     assert keys == [field.name for field in fields(Assumptions)]
 
 

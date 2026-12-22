@@ -2,6 +2,8 @@
 
 Valuation Desk is an Excel add-in that values a public company from its filings. An add-in is a program that adds new functions to Excel. The functions give a cash-flow valuation, a comparison with similar companies and a table of what-if values. A banker can publish each set of assumptions as a numbered model version. A colleague can list the versions and load any of them.
 
+![The Summary sheet of the demo workbook](./screenshot.png)
+
 This template is an example for learning. It is not investment advice.
 
 The example company is Caterpillar. Its ticker, which is its short stock symbol, is `CAT`.
@@ -101,7 +103,9 @@ These are the inputs:
 - The share price is in `Summary!B3`. A price that you type replaces the price from the snapshot file. To go back, type `=VALUATION.PRICE(B2)` in B3.
 - The peers are in `Assumptions!H5:H8`. The file holds `CAT`, `OSK`, `TEX` and `AGCO`.
 - The assumptions are in column C of the Assumptions sheet. A number that you type replaces the starting value and shows in blue.
-- To go back to the starting value in row 11, type `=F11` in C11. Use the same pattern for the other rows.
+- To go back to the starting value in row 11, type `=F11` in C11. Use the same pattern for rows 5 to 13.
+- The exit multiple is in `Assumptions!C14`. The value 0 keeps the growth method. Type a multiple, for example `11`, to use the exit-multiple method. To go back, type `=IF(E14="","",F14)` in C14.
+- Row 14 reads its label and its key from the starting assumptions. With engine 1.0.0, which has no exit multiple, the row stays empty and the workbook still works.
 - The version to open is in `Versions!H3`. The number 0 means the newest version.
 
 To publish a model version, use the Versions sheet:
@@ -110,6 +114,8 @@ To publish a model version, use the Versions sheet:
 2. Type `yes` in B5.
 3. Read the result in B6.
 4. Type `no` in B5. While B5 is `yes`, a change of the assumptions publishes a new version, unless a version with the same content exists.
+
+Excel calculates an add-in function again only when one of its inputs changes. After a new job version starts, press Ctrl+Alt+F9 to calculate the whole workbook again. The engine version in `Summary!B10` then shows the new engine.
 
 The script `valuation_desk/workbook/build_workbook.js` made the file with Office.js, the JavaScript library for Excel. It runs in a new blank workbook that has the add-in loaded, so it needs Excel and cannot run from Python.
 
@@ -194,11 +200,13 @@ The data is SEC EDGAR `companyfacts`, which is public. The desk reads a list of 
 valuation_desk/
 ├── deploy.py            # the deploy script: excel, all
 ├── metadata.json
+├── screenshot.png
 ├── admin/precache.py    # fills the blob cache for the demo tickers
 ├── common/              # the SEC client, fundamentals, DCF, comps, prices, model registry
 │   └── sample_data/     # the built-in ticker list and the dated price file
 ├── excel/               # the add-in: thin wrappers around common/desk.py
 ├── workbook/            # the demo workbook and the script that builds it
+├── cowork/PROMPTS.md    # two prompts that build and change the model with Claude Cowork
 └── tests/
 ```
 
