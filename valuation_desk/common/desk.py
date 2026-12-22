@@ -299,8 +299,8 @@ def model_versions(name: str) -> list:
     """Return a header row and one row for each published version, oldest first.
 
     The name can also be the text that a publish returns, such as "CAT base v2". A formula that
-    refers to the publish cell then recalculates after each publish. If no model has the exact name
-    and the name ends with a space, the letter v and digits, the function tries the name without
+    refers to the publish cell then recalculates after each publish. A name can end with a space,
+    the letter v and digits. If no model has that exact name, the function tries the name without
     that ending. An unknown name gives the header only.
     """
     rows = [list(VERSIONS_HEADER)]

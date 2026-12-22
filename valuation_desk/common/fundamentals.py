@@ -175,8 +175,7 @@ def derive_assumptions(ticker: str, history: list[FiscalYear]) -> Assumptions:
     The tax rate is tax divided by pretax income of the newest year with pretax income above zero
     and a reported tax. It is limited to 0 to 35 percent. It is 21 percent when no year has both.
     The function raises a sentence if a derived value is outside the range that the DCF accepts.
-    The other values are common defaults. A year with revenue that is not
-    above zero is skipped.
+    The other values are common defaults. A year with revenue that is not above zero is skipped.
     """
     history = [fy for fy in history if fy.revenue > 0]
     if not history:
