@@ -31,8 +31,6 @@ FINANCIALS_HEADER = ["Fiscal year", "Revenue", "EBIT", "D&A", "Capex", "Tax rate
 COMPS_HEADER = ["Ticker", "Price", "Market cap", "Enterprise value", "EV/Revenue", "EV/EBITDA",
                 "P/E"]
 VERSIONS_HEADER = ["Version", "Author", "Published (UTC)", "Engine", "Note"]
-SUMMARY_LABELS = ["PV of cash flows", "PV of terminal value", "Enterprise value", "Net debt",
-                  "Equity value", "Shares", "Value per share"]
 
 _store: TextStore | None = None
 _prices: PriceProvider | None = None
@@ -202,11 +200,16 @@ def dcf_table(ticker: str, assumptions: list) -> list:
     """Return the projection and the value summary of a DCF."""
     ticker = _ticker(ticker)
     inputs = _inputs(ticker)
-    result = run_dcf(inputs, assumptions_from_rows(_as_rows(assumptions)))
-    summary = [result.pv_fcff, result.pv_terminal, result.enterprise_value, inputs.net_debt,
-               result.equity_value, inputs.shares, result.value_per_share]
+    parsed = assumptions_from_rows(_as_rows(assumptions))
+    result = run_dcf(inputs, parsed)
+    method = "exit multiple" if parsed.exit_multiple > 0 else "growth method"
+    summary = [("PV of cash flows", result.pv_fcff),
+               (f"PV of terminal value ({method})", result.pv_terminal),
+               ("Enterprise value", result.enterprise_value), ("Net debt", inputs.net_debt),
+               ("Equity value", result.equity_value), ("Shares", inputs.shares),
+               ("Value per share", result.value_per_share)]
     rows = [["Year", *result.years], ["Revenue", *result.revenue], ["FCFF", *result.fcff], []]
-    rows += [[label, value] for label, value in zip(SUMMARY_LABELS, summary)]
+    rows += [list(pair) for pair in summary]
     return _rectangular(rows)
 
 

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 import valuation_desk
-from valuation_desk.common.dcf import Assumptions, Inputs
+from valuation_desk.common.dcf import Assumptions, Inputs, assumptions_from_record
 from valuation_desk.common.models import ModelRegistry
 from valuation_desk.common.store import MemoryStore
 
@@ -244,3 +244,32 @@ def test_a_damaged_file_gives_a_plain_sentence(registry, store):
     store.put_text(FOLDER + "v0001.json", json.dumps({"name": "CAT base"}))
     with pytest.raises(ValueError, match="is damaged"):
         registry.versions("CAT base")
+
+
+def engine_1_0_0_record():
+    """Return the JSON text of a record as engine 1.0.0 saved it, without exit_multiple."""
+    record = json.loads(registry_record(version=1, wacc=0.10, value_per_share=12.5))
+    del record["assumptions"]["exit_multiple"]
+    return json.dumps(record)
+
+
+def test_a_record_of_engine_1_0_0_loads_with_the_growth_method(registry, store):
+    store.put_text(FOLDER + "v0001.json", engine_1_0_0_record())
+    record = registry.get("CAT base", 1)
+    assert assumptions_from_record(record.assumptions).exit_multiple == 0.0
+
+
+def test_the_same_content_matches_a_record_of_engine_1_0_0(registry, store):
+    before = engine_1_0_0_record()
+    store.put_text(FOLDER + "v0001.json", before)
+    assert registry.publish("CAT base", "CAT", BASE, CO, "", "ana").version == 1
+    assert store.list(FOLDER) == [FOLDER + "v0001.json"]
+    assert store.get_text(FOLDER + "v0001.json") == before
+    changed = replace(BASE, exit_multiple=10.0)
+    assert registry.publish("CAT base", "CAT", changed, CO, "", "ana").version == 2
+
+
+def test_a_record_of_engine_1_0_0_keeps_its_value(registry, store):
+    """The stored number is not one that the DCF gives, so a new calculation would show."""
+    store.put_text(FOLDER + "v0001.json", engine_1_0_0_record())
+    assert registry.get("CAT base", 1).value_per_share == 12.5

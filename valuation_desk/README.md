@@ -12,7 +12,7 @@ The add-in runs as one Datatailr job. A job is a program that Datatailr runs for
 
 The filings come from the SEC, the US Securities and Exchange Commission. The SEC publishes them in a public database called EDGAR. The desk reads the numbers through a small client. The client keeps a cache, which is a saved copy of earlier downloads. Share prices come from a dated example file, because filings hold no prices.
 
-The first view is a DCF, which means discounted cash flow. A DCF values a company from the cash that it will earn in the future. By default, the desk forecasts five years of cash flow. It discounts that cash with a rate called WACC, the weighted average cost of capital. The desk adds a terminal value, which is the worth of all the years after the forecast. It uses a steady growth rate for that.
+The first view is a DCF, which means discounted cash flow. A DCF values a company from the cash that it will earn in the future. By default, the desk forecasts five years of cash flow. It discounts that cash with a rate called WACC, the weighted average cost of capital. The desk adds a terminal value, which is the worth of all the years after the forecast. By default, it uses a steady growth rate for that. It can also use an exit multiple of EBITDA, which is the profit before interest, tax, depreciation and amortization.
 
 A fiscal year is the 12 months that a company uses for its accounts. The desk counts the cash of each forecast year at the end of that year. The value is as of the end of the last fiscal year.
 
@@ -20,7 +20,7 @@ The sum of these parts is the enterprise value, which is the value of the whole 
 
 A sensitivity grid is a table of what-if values. It shows the value per share for several WACC rates and several growth rates.
 
-The second view is comps, which means comparable companies. The desk takes similar listed companies, which are the peers. For each peer it computes multiples. A multiple is a value divided by a number from the accounts, such as enterprise value divided by EBITDA. EBITDA is the profit before interest, tax, depreciation and amortization. The desk applies the peer multiples to your company. It shows the low, median and high value per share.
+The second view is comps, which means comparable companies. The desk takes similar listed companies, which are the peers. For each peer it computes multiples. A multiple is a value divided by a number from the accounts, such as enterprise value divided by EBITDA. The desk applies the peer multiples to your company. It shows the low, median and high value per share.
 
 ## The two kinds of version
 
@@ -45,11 +45,11 @@ Each formula starts with `VALUATION.`. This prefix comes from the name of the `A
 | `=VALUATION.PRICEDATE()` | The date of the price snapshot |
 | `=VALUATION.FACTSDATE("CAT")` | The time of the download of the SEC data in UTC, the world standard time, such as `2026-12-21T09:30:00Z` |
 | `=VALUATION.BASEASSUMPTIONS("CAT")` | Starting assumptions from the history of the company, as key and value rows |
-| `=VALUATION.DCFTABLE("CAT",B4:C12)` | The projection for each forecast year and the value summary |
-| `=VALUATION.DCFVALUE("CAT",B4:C12)` | The value per share |
-| `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` | A grid of values per share for each WACC and each terminal growth rate. A cell stays empty when its WACC is not above its growth rate |
+| `=VALUATION.DCFTABLE("CAT",B4:C13)` | The projection for each forecast year and the value summary |
+| `=VALUATION.DCFVALUE("CAT",B4:C13)` | The value per share |
+| `=VALUATION.DCFSENSITIVITY("CAT",B4:C13,E4:E8,F3:J3)` | A grid of values per share for each WACC and each terminal growth rate. A cell stays empty when its WACC is not above its growth rate. With `exit_multiple` above 0, the growth rate does not change the value |
 | `=VALUATION.COMPSTABLE("CAT",L4:L7)` | The multiples of each peer and the implied value per share |
-| `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` | The name and number of the version, such as `CAT base v1` |
+| `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C13,"First draft")` | The name and number of the version, such as `CAT base v1` |
 | `=VALUATION.MODELVERSIONS("CAT base")` | One row for each version: number, author, time, engine and note. The name can also come from the publish cell, which holds the `PUBLISHMODEL` formula |
 | `=VALUATION.MODELASSUMPTIONS("CAT base",1)` | The assumptions of version 1 as key and value rows |
 | `=VALUATION.MODELVALUE("CAT base",1)` | The value per share that version 1 stored at its publish |
@@ -57,20 +57,25 @@ Each formula starts with `VALUATION.`. This prefix comes from the name of the `A
 
 For the two model functions that take a version, the number 0 means the newest version.
 
-The assumptions are a range of two columns, with a key and a value in each row. The nine keys are `revenue_growth`, `ebit_margin`, `tax_rate`, `da_pct`, `capex_pct`, `nwc_pct`, `wacc`, `terminal_growth` and `years`. Rates are fractions, so 0.10 means 10 percent. Each rate must be above -1 and below 1. The WACC must be above 0, and the tax rate must not be negative. The value of `years` must be a whole number from 1 to 50.
+The assumptions are a range of two columns, with a key and a value in each row. The ten keys are `revenue_growth`, `ebit_margin`, `tax_rate`, `da_pct`, `capex_pct`, `nwc_pct`, `wacc`, `terminal_growth`, `years` and `exit_multiple`. Rates are fractions, so 0.10 means 10 percent. Each rate must be above -1 and below 1. The WACC must be above 0, and the tax rate must not be negative. The value of `years` must be a whole number from 1 to 50.
+
+Engine 1.1.0, the version of the valuation code, adds the key `exit_multiple`. It is a number from 0 to 100, and it is optional.
+
+- With 0, which is also the value of a missing key, the desk uses the growth method: the cash flow of the last forecast year grows at the rate `terminal_growth` without end.
+- With a value above 0, the desk uses the exit-multiple method: the terminal value is `exit_multiple` times the EBITDA of the last forecast year.
 
 ## A short example in a sheet
 
 Each formula below spills. This means that Excel writes the result into the cells below the formula and to its right. Keep those cells empty. The example uses these cells.
 
-1. In cell U4, type `=VALUATION.BASEASSUMPTIONS("CAT")`. Excel fills U4:V12 with nine assumption rows. Copy U4:V12 and paste it as values into B4:C12, so that you can change the values. Keys are in column B and values are in column C.
-2. In cell E1, type `=VALUATION.DCFVALUE("CAT",B4:C12)`. The cell shows the value per share. Change the WACC in C10 and watch the value move.
-3. In cell B15, type `=VALUATION.DCFTABLE("CAT",B4:C12)`. It fills B15:G25 with the projection and the value summary.
-4. For the sensitivity grid, put WACC rates in E4:E8 and growth rates in F3:J3. Then type `=VALUATION.DCFSENSITIVITY("CAT",B4:C12,E4:E8,F3:J3)` in F4. It fills F4:J8.
+1. In cell U4, type `=VALUATION.BASEASSUMPTIONS("CAT")`. Excel fills U4:V13 with ten assumption rows. Copy U4:V13 and paste it as values into B4:C13, so that you can change the values. Keys are in column B and values are in column C.
+2. In cell E1, type `=VALUATION.DCFVALUE("CAT",B4:C13)`. The cell shows the value per share. Change the WACC in C10 and watch the value move.
+3. In cell B15, type `=VALUATION.DCFTABLE("CAT",B4:C13)`. It fills B15:G25 with the projection and the value summary.
+4. For the sensitivity grid, put WACC rates in E4:E8 and growth rates in F3:J3. Then type `=VALUATION.DCFSENSITIVITY("CAT",B4:C13,E4:E8,F3:J3)` in F4. It fills F4:J8.
 5. For comps, type the four peers in L4:L7. They are Cummins (`CMI`), Oshkosh (`OSK`), Terex (`TEX`) and AGCO (`AGCO`). Then type `=VALUATION.COMPSTABLE("CAT",L4:L7)` in M3. It fills M3:S11.
-6. To publish, type `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C12,"First draft")` in B28. The cell shows `CAT base v1`.
+6. To publish, type `=VALUATION.PUBLISHMODEL("CAT base","CAT",B4:C13,"First draft")` in B28. The cell shows `CAT base v1`.
 7. To list the versions, type `=VALUATION.MODELVERSIONS(B28)` in B31. The reference to the publish cell makes Excel refresh the list after each publish. The result has five columns, from B to F, and one row for each version under a header row. With one version, it fills B31:F32.
-8. To load version 1, type `=VALUATION.MODELASSUMPTIONS("CAT base",1)` in H31. It fills H31:I39. Type `=VALUATION.MODELVALUE("CAT base",1)` in K31 to see its value per share.
+8. To load version 1, type `=VALUATION.MODELASSUMPTIONS("CAT base",1)` in H31. It fills H31:I40. Type `=VALUATION.MODELVALUE("CAT base",1)` in K31 to see its value per share.
 
 ## The workbook
 

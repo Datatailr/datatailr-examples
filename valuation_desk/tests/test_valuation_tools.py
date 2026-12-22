@@ -53,7 +53,7 @@ def test_dcf_table_layout():
     assert [r[0] for r in table[:3]] == ["Year", "Revenue", "FCFF"]
     assert len(table[0]) == 6
     assert set(table[3]) == {""}
-    assert [r[0] for r in table[4:]] == ["PV of cash flows", "PV of terminal value",
+    assert [r[0] for r in table[4:]] == ["PV of cash flows", "PV of terminal value (growth method)",
                                          "Enterprise value", "Net debt", "Equity value",
                                          "Shares", "Value per share"]
     assert len({len(r) for r in table}) == 1
@@ -141,7 +141,7 @@ def test_sensitivity_grid_and_a_bad_corner():
 def test_price_date_and_engine_version():
     assert tools.price("cat") == 571.11
     assert tools.price_date() == "2026-12-18"
-    assert tools.engine_version() == valuation_desk.__version__
+    assert tools.engine_version() == "1.1.0"
 
 
 def test_every_function_exists_in_both_modules_with_the_same_parameters():
@@ -402,7 +402,7 @@ def test_model_assumptions_read_an_old_record_with_defaults():
     record = json.loads(store.get_text(path))
     del record["assumptions"]["years"]
     store.put_text(path, json.dumps(record))
-    assert tools.model_assumptions("CAT base", 1)[-1] == ["years", 5]
+    assert tools.model_assumptions("CAT base", 1)[-2:] == [["years", 5], ["exit_multiple", 0.0]]
 
 
 def test_an_empty_ticker_cell_gets_a_plain_sentence():
@@ -448,3 +448,18 @@ def test_the_version_ending_rule_does_not_apply_to_the_other_model_functions(mon
     tools.publish_model("CAT base", "CAT", rows, "first")
     with pytest.raises(ValueError, match="There is no model named CAT base v1."):
         tools.model_value("CAT base v1", 0)
+
+
+def test_base_assumptions_have_ten_rows_and_start_with_the_growth_method():
+    rows = tools.base_assumptions("CAT")
+    assert len(rows) == 10 and rows[-1] == ["exit_multiple", 0.0]
+
+
+def test_the_dcf_table_names_the_exit_multiple_method():
+    rows = tools.base_assumptions("CAT")
+    growth = tools.dcf_table("CAT", rows)
+    changed = [[key, 10.0 if key == "exit_multiple" else value] for key, value in rows]
+    exit_table = tools.dcf_table("CAT", changed)
+    assert exit_table[5][0] == "PV of terminal value (exit multiple)"
+    assert [len(r) for r in exit_table] == [len(r) for r in growth]
+    assert exit_table[5][1] != growth[5][1]

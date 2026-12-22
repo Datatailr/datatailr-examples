@@ -68,7 +68,7 @@ def base_assumptions(ticker: str) -> list:
 
 @addin.expose(
     description="DCF projection with the value summary",
-    help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C12.",
+    help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C13. The key exit_multiple is optional, and 0 means the growth method. A value above 0 sets the terminal value, the worth of the years after the forecast, to that multiple of EBITDA, the profit before interest, tax, depreciation and amortization.",
 )
 def dcf_table(ticker: str, assumptions: list) -> list:
     return _table(lambda: desk.dcf_table(ticker, assumptions))
@@ -76,7 +76,7 @@ def dcf_table(ticker: str, assumptions: list) -> list:
 
 @addin.expose(
     description="DCF value per share in USD",
-    help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C12.",
+    help="ticker: the stock symbol, for example CAT. assumptions: a two-column range of keys and values, for example B4:C13. The key exit_multiple is optional, and 0 means the growth method. A value above 0 sets the terminal value, the worth of the years after the forecast, to that multiple of EBITDA, the profit before interest, tax, depreciation and amortization.",
 )
 def dcf_value(ticker: str, assumptions: list) -> list:
     return _table(lambda: desk.dcf_value(ticker, assumptions))
@@ -84,7 +84,7 @@ def dcf_value(ticker: str, assumptions: list) -> list:
 
 @addin.expose(
     description="DCF value per share for a grid of WACC and terminal growth",
-    help="ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. waccs: a range of discount rates, for example E4:E8. growths: a range of terminal growth rates, for example F3:J3. A cell stays empty when its WACC is not above its growth rate.",
+    help="ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C13. The key exit_multiple is optional, and 0 means the growth method. A value above 0 sets the terminal value, the worth of the years after the forecast, to that multiple of EBITDA, the profit before interest, tax, depreciation and amortization. waccs: a range of discount rates, for example E4:E8. growths: a range of terminal growth rates, for example F3:J3. A cell stays empty when its WACC is not above its growth rate. With exit_multiple above 0, the growth rate does not change the value.",
 )
 def dcf_sensitivity(ticker: str, assumptions: list, waccs: list, growths: list) -> list:
     return _table(lambda: desk.dcf_sensitivity(ticker, assumptions, waccs, growths))
@@ -100,7 +100,7 @@ def comps_table(ticker: str, peers: list) -> list:
 
 @addin.expose(
     description="Publish the assumptions as a new version of a named model",
-    help="name: the model name, for example CAT base. ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C12. note: a short comment, for example Higher WACC.",
+    help="name: the model name, for example CAT base. ticker: the stock symbol, for example CAT. assumptions: a range of keys and values, for example B4:C13. The key exit_multiple is optional, and 0 means the growth method. A value above 0 sets the terminal value, the worth of the years after the forecast, to that multiple of EBITDA, the profit before interest, tax, depreciation and amortization. note: a short comment, for example Higher WACC.",
 )
 def publish_model(name: str, ticker: str, assumptions: list, note: str) -> str:
     return _text(lambda: desk.publish_model(name, ticker, assumptions, note))

@@ -13,6 +13,7 @@ from valuation_desk.common.dcf import (
     run_dcf,
     sensitivity,
 )
+from valuation_desk.common.fundamentals import annual_history, derive_assumptions, latest_inputs
 
 BASE = Assumptions(0.10, 0.20, 0.25, 0.03, 0.04, 0.0, 0.10, 0.02, years=1)
 CO = Inputs("TEST", 2025, revenue=1000.0, net_debt=425.0, shares=100.0)
@@ -68,7 +69,7 @@ def test_needs_one_forecast_year():
 def test_rows_follow_field_order():
     assert [row[0] for row in assumptions_to_rows(BASE)] == [
         "revenue_growth", "ebit_margin", "tax_rate", "da_pct", "capex_pct",
-        "nwc_pct", "wacc", "terminal_growth", "years",
+        "nwc_pct", "wacc", "terminal_growth", "years", "exit_multiple",
     ]
 
 
@@ -161,3 +162,61 @@ def test_record_readers_name_an_unknown_field():
     with pytest.raises(NewerRecord, match="^unknown field sector$"):
         inputs_from_record({**asdict(CO), "sector": "x"})
     assert issubclass(NewerRecord, ValueError)
+
+
+def test_exit_multiple_of_zero_keeps_the_growth_method_to_the_last_digit(cat):
+    """The numbers are the results of engine 1.0.0 for the CAT fixture."""
+    a = derive_assumptions("CAT", annual_history(cat))
+    r = run_dcf(latest_inputs("CAT", cat), a)
+    assert a.exit_multiple == 0.0
+    assert r.fcff == [8264.58184213814, 8626.837605799146, 9004.971878598573,
+                      9399.680652368024, 9811.690425873061]
+    assert (r.pv_fcff, r.pv_terminal, r.enterprise_value, r.equity_value, r.value_per_share) == (
+        35303.091995799936, 111472.50512935154, 146775.5971251515, 113425.59712515149,
+        247.87377892873147)
+
+
+def test_exit_multiple_method_by_hand():
+    """EBITDA of 2026 is 1100 * (0.20 + 0.03) = 253. Ten times 253 is 2530, or 2300 today."""
+    r = run_dcf(CO, replace(BASE, exit_multiple=10.0))
+    assert r.pv_fcff == pytest.approx(140.0, abs=1e-9)
+    assert r.pv_terminal == pytest.approx(2300.0, abs=1e-9)
+    assert r.enterprise_value == pytest.approx(2440.0, abs=1e-9)
+    assert r.value_per_share == pytest.approx(20.15, abs=1e-9)
+
+
+def test_exit_multiple_uses_the_last_forecast_year():
+    """EBITDA of 2027 is 1210 * 0.23 = 278.3. It is discounted over two years."""
+    r = run_dcf(CO, replace(BASE, years=2, exit_multiple=10.0))
+    assert r.pv_terminal == pytest.approx(2300.0, abs=1e-9)
+    assert r.enterprise_value == pytest.approx(2580.0, abs=1e-9)
+
+
+def test_exit_multiple_must_be_from_0_to_100():
+    sentence = "^exit_multiple must be a number from 0 to 100. Type 0 to use the growth method.$"
+    for value in (-0.1, 100.1):
+        with pytest.raises(ValueError, match=sentence):
+            assumptions_from_rows(_rows_with("exit_multiple", value))
+        with pytest.raises(ValueError, match=sentence):
+            run_dcf(CO, replace(BASE, exit_multiple=value))
+    for value in (0, 100):
+        assert assumptions_from_rows(_rows_with("exit_multiple", value)).exit_multiple == value
+    with pytest.raises(ValueError, match="^exit_multiple must be a number.$"):
+        assumptions_from_rows(_rows_with("exit_multiple", "high"))
+
+
+def test_exit_multiple_is_optional_in_the_rows():
+    rows = [r for r in assumptions_to_rows(BASE) if r[0] != "exit_multiple"]
+    assert assumptions_from_rows(rows).exit_multiple == 0.0
+    assert assumptions_from_rows(rows + [["Exit_Multiple", 8.5]]).exit_multiple == 8.5
+
+
+def test_wacc_must_exceed_terminal_growth_also_with_an_exit_multiple():
+    with pytest.raises(ValueError, match="^WACC must be greater than terminal growth.$"):
+        run_dcf(CO, replace(BASE, wacc=0.02, exit_multiple=10.0))
+
+
+def test_growth_does_not_change_the_value_with_an_exit_multiple():
+    grid = sensitivity(CO, replace(BASE, exit_multiple=10.0), [0.09, 0.10], [0.01, 0.02])
+    assert grid[0][0] == grid[0][1] and grid[1][0] == grid[1][1]
+    assert grid[1][0] == pytest.approx(20.15) and grid[0][0] > grid[1][0]
