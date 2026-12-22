@@ -6,6 +6,9 @@ These terms are used below:
 - Free cash flow (FCFF) is the cash that is left after tax, investment and working capital.
 - WACC is the weighted average cost of capital. It is the yearly rate that discounts future cash.
 - Terminal value is the value of all cash after the last forecast year.
+- EBIT is the profit before interest and tax. The EBIT margin is EBIT divided by revenue.
+- D&A is depreciation and amortization, the yearly cost of old equipment and intangible assets.
+  The D&A share is D&A divided by revenue.
 - EBITDA is the profit before interest, tax, depreciation and amortization. For a forecast year
   it is the revenue times the sum of the EBIT margin and the D&A share.
 - Net debt is debt minus cash. It is taken from enterprise value to get equity value.

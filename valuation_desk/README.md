@@ -12,7 +12,7 @@ The add-in runs as one Datatailr job. A job is a program that Datatailr runs for
 
 The filings come from the SEC, the US Securities and Exchange Commission. The SEC publishes them in a public database called EDGAR. The desk reads the numbers through a small client. The client keeps a cache, which is a saved copy of earlier downloads. Share prices come from a dated example file, because filings hold no prices.
 
-The first view is a DCF, which means discounted cash flow. A DCF values a company from the cash that it will earn in the future. By default, the desk forecasts five years of cash flow. It discounts that cash with a rate called WACC, the weighted average cost of capital. The desk adds a terminal value, which is the worth of all the years after the forecast. By default, it uses a steady growth rate for that. It can also use an exit multiple of EBITDA, which is the profit before interest, tax, depreciation and amortization.
+The first view is a DCF, which means discounted cash flow. A DCF values a company from the cash that it will earn in the future. By default, the desk forecasts five years of cash flow. It discounts that cash with a rate called WACC, the weighted average cost of capital. The desk adds a terminal value, which is the worth of all the years after the forecast. By default, it uses a steady growth rate for that. It can also use an exit multiple, which is a fixed factor on the EBITDA of the last forecast year. EBITDA is the profit before interest, tax, depreciation and amortization.
 
 A fiscal year is the 12 months that a company uses for its accounts. The desk counts the cash of each forecast year at the end of that year. The value is as of the end of the last fiscal year.
 
@@ -167,7 +167,7 @@ If a new deploy of the add-in has a problem, go back to the earlier job version.
 dt job versions valuation-desk-tools -e dev
 ```
 
-Then follow the rollback steps in the Datatailr documentation. A rollback changes only the code of the add-in. The model versions in blob storage do not change.
+Then follow the rollback steps in the Datatailr documentation. A rollback changes only the code of the add-in. The model versions in blob storage do not change. Engine 1.1.0 stores `exit_multiple` in each new record, so after a rollback engine 1.0.0 cannot read those records and shows the sentence about the newer engine.
 
 ## The data source and its limits
 
