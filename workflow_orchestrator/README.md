@@ -12,6 +12,10 @@ sample_load_prices-daily
 
 The sample chain runs for two products. `sample_load_prices-daily` sends one message for each product, each message starts two workflows, and `sample_predict-daily` waits for both of them. `sample_report-daily` runs once for each date, after the predictions of both products.
 
+The Workflow Rules app shows and changes these dependencies:
+
+![The Workflow Rules app with the rules of the sample chain](./screenshot.png)
+
 ## Run the sample
 
 You need Python 3.11 or later, the `datatailr` package version 0.2.33 or later, and a connection to a Datatailr installation (`datatailr setup-cli`).
