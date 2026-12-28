@@ -50,9 +50,9 @@ class Trigger:
 
 
 def record_id(job: str, key: dict[str, Any]) -> str:
-    """A readable and unique file name for one workflow and one run key."""
+    """A readable and unique file name for one workflow and one run key, in any order of the fields."""
     digest = hashlib.sha256(json.dumps([job, key], sort_keys=True).encode()).hexdigest()[:12]
-    values = "_".join(_slug(str(value)) for value in key.values())
+    values = "_".join(_slug(str(value)) for _, value in sorted(key.items()))
     return f"{_slug(job)}__{values[:80]}__{digest}"
 
 

@@ -19,7 +19,7 @@ def store():
 
 
 def test_the_pages_show_the_state_and_escape_it(store):
-    runner = Runner(Orchestrator(store, FakeJobs()), poll_seconds=60)
+    runner = Runner(Orchestrator(store, FakeJobs()), handover_seconds=0, poll_seconds=60)
     publish("a", store=store, product="<script>")
     runner.cycle()
     with TestClient(create_app(runner)) as client:
@@ -31,7 +31,7 @@ def test_the_pages_show_the_state_and_escape_it(store):
 
 def test_a_failed_run_is_listed_as_a_problem(store):
     jobs = FakeJobs()
-    runner = Runner(Orchestrator(store, jobs))
+    runner = Runner(Orchestrator(store, jobs), handover_seconds=0)
     publish("a", store=store, product="gas")
     runner.cycle()
     assert "No problems." in render(runner.status())
@@ -43,7 +43,7 @@ def test_a_failed_run_is_listed_as_a_problem(store):
 
 
 def test_the_api_page_describes_every_endpoint_and_field(store):
-    app = create_app(Runner(Orchestrator(store, FakeJobs()), poll_seconds=60))
+    app = create_app(Runner(Orchestrator(store, FakeJobs()), handover_seconds=0, poll_seconds=60))
     with TestClient(app) as client:
         schema = client.get("/openapi.json").json()
         assert 'url: \'openapi.json\'' in client.get("/docs").text  # relative, for the /job/<env>/<name>/ prefix
@@ -57,7 +57,7 @@ def test_the_api_page_describes_every_endpoint_and_field(store):
 
 
 def test_an_error_ends_the_cycle_and_health_reports_no_progress(store):
-    runner = Runner(Orchestrator(store, FakeJobs()), poll_seconds=0.01, stale_seconds=0)
+    runner = Runner(Orchestrator(store, FakeJobs()), handover_seconds=0, poll_seconds=0.01, stale_seconds=0)
     good, store._blob.ls = store._blob.ls, lambda prefix: 1 / 0
     runner.cycle()
     assert "ZeroDivisionError" in runner.error
@@ -69,8 +69,21 @@ def test_an_error_ends_the_cycle_and_health_reports_no_progress(store):
 
 
 def test_an_old_instance_goes_to_standby(store):
-    old, new = (Runner(Orchestrator(store, FakeJobs())) for _ in range(2))
+    old, new = (Runner(Orchestrator(store, FakeJobs()), handover_seconds=0) for _ in range(2))
     old.cycle()
     new.cycle()
     old.cycle()
     assert old.standby and old.healthy() and not new.standby
+
+
+def test_a_new_instance_sees_the_last_save_of_the_old_one(store):
+    old, new = (Orchestrator(store, FakeJobs()) for _ in range(2))
+    old.claim()
+    old.load()
+    runner = Runner(new, handover_seconds=0)
+    publish("a", store=store, product="gas")
+    # The old instance passed its owner check, and its save arrives during the wait.
+    old._check_owner = lambda: None
+    runner._stop.wait = lambda seconds: old.step()
+    runner.cycle()
+    assert [r["status"] for r in new.records.values()] == ["starting"]

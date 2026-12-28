@@ -37,11 +37,32 @@ async function api(path, options = {}) {
 
 // Datatailr treats names as equal if they differ only in case and punctuation.
 const normalized = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const isMissing = (name) =>
-  workflows !== null && name !== "" && !workflows.some((w) => normalized(w) === normalized(name));
+// The orchestrator compares names exactly, so a rule needs the exact name.
+const deployedName = (name) =>
+  workflows?.find((w) => w === name) ?? workflows?.find((w) => normalized(w) === normalized(name));
 
-function missingNote(name) {
-  return isMissing(name) ? el("span", { class: "error" }, " (not deployed)") : null;
+function nameNote(name) {
+  if (workflows === null || name === "" || deployedName(name) === name) return null;
+  const exact = deployedName(name);
+  return el("span", { class: "error" }, exact ? ` (the exact name is ${exact})` : " (not deployed)");
+}
+
+/** A field for a workflow name. It corrects the spelling and tells if no workflow has this name. */
+function nameInput(value, attributes) {
+  const input = textInput(value, { list: "workflows", ...attributes });
+  const note = el("p", { class: "error" });
+  input.addEventListener("change", () => {
+    input.value = deployedName(input.value.trim()) ?? input.value;
+    describe();
+  });
+  function describe() {
+    const name = input.value.trim();
+    const exact = deployedName(name);
+    if (workflows === null || name === "" || exact === name) note.textContent = "";
+    else note.textContent = exact ? `The exact name is ${exact}.` : "No deployed workflow has this name.";
+  }
+  describe();
+  return [input, note];
 }
 
 async function loadWorkflows() {
@@ -71,9 +92,9 @@ function ruleRow(saved) {
   }
   const { rule } = saved;
   return el("tr", {},
-    el("td", {}, el("strong", {}, rule.job_to_start), missingNote(rule.job_to_start)),
+    el("td", {}, el("strong", {}, rule.job_to_start), nameNote(rule.job_to_start)),
     el("td", { "data-label": "after" },
-      ...rule.when_all_finished.map((i) => el("p", {}, i.job, missingNote(i.job), conditionText(i)))),
+      ...rule.when_all_finished.map((i) => el("p", {}, i.job, nameNote(i.job), conditionText(i)))),
     el("td", { "data-label": "once for each" }, rule.run_key.join(", ")),
     el("td", { class: "action" }, el("a", {
       href: `#/edit/${encodeURIComponent(saved.file)}`, "aria-label": `Change ${rule.job_to_start}`,
@@ -141,11 +162,7 @@ function conditionLine(condition) {
 
 function inputBlock(input) {
   const conditions = el("div", {}, ...input.conditions.map(conditionLine));
-  const note = el("p", { class: "error" });
-  const name = textInput(input.job, { list: "workflows", "aria-label": "Workflow that must finish", "data-part": "job" });
-  const describe = () => { note.textContent = isMissing(name.value.trim()) ? "No deployed workflow has this name." : ""; };
-  name.addEventListener("change", describe);
-  describe();
+  const [name, note] = nameInput(input.job, { "aria-label": "Workflow that must finish", "data-part": "job" });
   const block = el("div", { class: "input" },
     el("div", { class: "line" }, name,
       el("button", { type: "button", class: "link", onclick: () => { block.remove(); dirty = true; } }, "Remove")),
@@ -207,9 +224,9 @@ async function showForm(file, isCurrent) {
   const inputs = el("div", {}, ...rule.when_all_finished.map(inputBlock));
   const problem = el("p", { class: "error", role: "alert" });
   const save = el("button", { type: "submit" }, "Save rule");
-  const start = textInput(rule.job_to_start, { id: "start", name: "start", list: "workflows" });
+  const [start, startNote] = nameInput(rule.job_to_start, { id: "start", name: "start" });
   const form = el("form", { class: "rule", novalidate: true, oninput: () => { dirty = true; }, onsubmit: submit },
-    saved ? null : el("div", { class: "field" }, el("label", { for: "start" }, "Workflow to start"), start),
+    saved ? null : el("div", { class: "field" }, el("label", { for: "start" }, "Workflow to start"), start, startNote),
     el("h2", {}, "Start after all of these finish"),
     inputs,
     el("button", {

@@ -13,6 +13,7 @@ from .store import BlobStore
 from .triggers import record_prefix
 
 PUBLISH_ATTEMPTS = 3
+COMMAND_SUFFIX = "-command.json"  # marks a message from manage.py
 
 
 def publish(job: str, *, status: str = "finished", store: Any = None, **fields: Any) -> str:
@@ -41,7 +42,8 @@ def publish(job: str, *, status: str = "finished", store: Any = None, **fields: 
 def send(message: dict, store: Any = None) -> str:
     """Write one message file. A retry writes the same file, so it adds no second message."""
     store = store or BlobStore()
-    name = f"messages/{time.time_ns()}-{uuid.uuid4().hex}.json"
+    suffix = COMMAND_SUFFIX if "command" in message else ".json"
+    name = f"messages/{time.time_ns()}-{uuid.uuid4().hex}{suffix}"
     for attempt in range(1, PUBLISH_ATTEMPTS + 1):
         try:
             store.write(name, message)

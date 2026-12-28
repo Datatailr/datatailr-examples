@@ -9,7 +9,8 @@ from typing import Any
 from .store import current_environment
 
 # While a workflow has a run in one of these states, Datatailr refuses to start it.
-ACTIVE_STATES = {"pending", "starting", "running", "expired"}
+# It also refuses after an expired run, but an older expired run changes nothing.
+ACTIVE_STATES = {"pending", "starting", "running"}
 SUCCESS_STATES = {"completed"}
 FAILED_STATES = {"failed", "failed_after", "out_of_memory", "stopped", "expired"}
 

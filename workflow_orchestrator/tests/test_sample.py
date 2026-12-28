@@ -32,6 +32,7 @@ def test_the_sample_chain_predicts_both_products_and_reports_once(monkeypatch):
     jobs = FakeJobs()
     orchestrator = Orchestrator(store, jobs)
     orchestrator.claim()
+    orchestrator.load()
     functions = {"sample_" + "_".join(f.__name__.split("_")[:-1]) + "-daily": f for f in sample.WORKFLOWS}
     done = 0
     for _ in range(20):

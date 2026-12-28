@@ -41,6 +41,7 @@ class World:
     def restart(self):
         self.orchestrator = Orchestrator(self.store, self.jobs, clock=self.clock)
         self.orchestrator.claim()
+        self.orchestrator.load()
 
     def step(self, times=1):
         for _ in range(times):
@@ -417,3 +418,140 @@ def test_an_invalid_trigger_is_read_again_until_it_is_corrected():
     world.store.write("triggers/report.json", trigger("report", "predict"))
     world.step()
     assert "triggers" not in world.orchestrator.problems and len(world.orchestrator.triggers) == 4
+
+
+# --- a new instance, changed rules, and the list of problems -----------------
+
+
+def test_an_old_instance_saves_nothing_after_a_takeover():
+    world = World([trigger("c", "a", "b")])
+    old = world.orchestrator
+    world.publish("a")
+    handle = old._handle_messages
+
+    def takeover_in_the_middle(*args):
+        world.restart()
+        handle(*args)
+
+    old._handle_messages = takeover_in_the_middle
+    with pytest.raises(NotOwner):
+        old.step()
+    world.publish("b")
+    world.step(2)
+    assert world.started("c") == 1
+
+
+def test_a_rule_that_loses_an_input_starts_the_run_that_waited_for_it():
+    world = World([trigger("c", "a", "b")])
+    world.publish("a")
+    world.step(3)
+    world.store.write("triggers/c.json", trigger("c", "a"))
+    world.step(2)
+    assert world.started("c") == 1
+
+
+def test_a_message_still_counts_after_its_condition_changed():
+    world = World([trigger("c", "a", "b")])
+    world.publish("a", model="linear")
+    world.step(3)
+    changed = trigger("c", "a", "b")
+    changed["when_all_finished"][0]["match"]["model"] = "linear"
+    world.store.write("triggers/c.json", changed)
+    world.step()
+    world.publish("b")
+    world.step(2)
+    assert world.started("c") == 1
+    assert len(world.record("c")["inputs"]) == 2  # each message once
+
+
+def test_a_rule_that_changed_while_the_service_was_down_is_applied():
+    world = World([trigger("c", "a", "b")])
+    world.publish("a")
+    world.step(3)
+    world.store.write("triggers/c.json", trigger("c", "a"))
+    world.restart()
+    world.step(2)
+    assert world.started("c") == 1
+
+
+def test_a_changed_run_key_moves_the_messages_to_the_new_run():
+    world = World([trigger("c", "a", "b")])
+    world.publish("a")
+    world.step(3)
+    world.store.write("triggers/c.json", trigger("c", "a", "b", key=["date"]))
+    world.step()
+    world.publish("b", product="oil")
+    world.step(2)
+    statuses = {tuple(r["key"]): r["status"] for r in world.orchestrator.records.values()}
+    assert statuses == {("date",): "running"}
+
+
+def test_dismiss_works_while_a_trigger_is_invalid():
+    world = World([trigger("b", "a")])
+    world.publish("a", "gas")
+    world.publish("a", "oil")
+    world.step(3)
+    world.store.write("triggers/bad.json", {"job_to_start": "x"})
+    world.publish("a", "coal")
+    queued = next(r for r in world.orchestrator.records.values() if r["status"] == "queued")
+    send({"command": "dismiss", "record": queued["id"]}, world.store)
+    world.step()
+    world.jobs.finish("b")
+    world.step(3)
+    assert world.started("b") == 1
+    assert len(world.store.list("messages")) == 1  # the message for coal waits
+
+
+def test_an_old_expired_run_does_not_block_a_workflow():
+    world = World([trigger("b", "a")])
+    world.jobs.add("b", "expired")
+    world.jobs.add("b", "completed")
+    world.publish("a")
+    world.step(2)
+    assert world.started("b") == 1
+
+
+def test_a_refused_start_after_an_expired_run_is_a_problem():
+    world = World([trigger("b", "a")])
+    world.jobs.add("b", "expired")
+    world.publish("a")
+    world.step(2)
+    assert world.record("b")["status"] == "queued"
+    assert "expired" in world.orchestrator.problems["job b"]
+
+
+def test_a_problem_ends_with_the_run_or_the_rule():
+    world = World([trigger("b", "a")])
+    world.jobs.broken |= {"a", "b"}
+    world.publish("a")
+    world.step(2)
+    assert set(world.orchestrator.problems) == {"job b", "input a"}
+    send({"command": "dismiss", "record": world.record("b")["id"]}, world.store)
+    world.store.delete("triggers/b.json")
+    world.clock.forward(60)
+    world.step(2)
+    assert world.orchestrator.problems == {}
+
+
+def test_a_failed_input_leaves_the_list_after_a_day():
+    world = World([trigger("b", "a")])
+    world.jobs.add("a", "failed", submitted=world.clock.now)
+    world.step()
+    assert len(world.orchestrator.failures) == 1
+    world.clock.forward(25 * 3600)
+    world.step()
+    assert world.orchestrator.failures == {}
+
+
+def test_a_rerun_does_not_report_the_old_failure_again():
+    world = World([trigger("b", "a"), trigger("c", "b")])
+    world.publish("a")
+    world.step(3)
+    world.jobs.finish("b", "failed")
+    world.step(2)
+    send({"command": "rerun", "record": world.record("b")["id"]}, world.store)
+    world.step(3)
+    world.jobs.finish("b")
+    world.clock.forward(60)
+    world.step(2)
+    assert world.record("b")["status"] == "completed" and world.orchestrator.failures == {}

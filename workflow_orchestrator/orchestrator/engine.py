@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from .jobs import ACTIVE_STATES, FAILED_STATES, SUCCESS_STATES, Run, StartRefused
+from .messages import COMMAND_SUFFIX
 from .triggers import Trigger, TriggerError, check_unique, parse_trigger, record_id
 
 log = logging.getLogger("workflow_orchestrator")
@@ -65,14 +66,19 @@ class Orchestrator:
         self.records: dict[str, dict] = {}
         self.triggers: list[Trigger] = []
         self._cache: dict[str, dict] = {}  # the trigger files that were read before
+        self._applied: list[Trigger] | None = None  # the triggers that the waiting records were compared with
         self.problems: dict[str, str] = {}
         self.failures: dict[tuple[str, int], dict] = {}
+        self._failed_at: dict[tuple[str, int], datetime.datetime | None] = {}
 
     # --- one instance -----------------------------------------------------
 
     def claim(self) -> None:
-        """Become the only writer, then load the run records."""
+        """Become the only writer. An older instance stops before its next save."""
         self._store.write("owner.json", {"id": self._id, "since": self._clock().isoformat()})
+
+    def load(self) -> None:
+        """Load the run records. Wait after ``claim``, because an older instance can still finish one save."""
         names = self._store.list("runs")
         with ThreadPoolExecutor(max_workers=8) as pool:
             records = list(pool.map(self._store.read, names))
@@ -87,8 +93,13 @@ class Orchestrator:
     def step(self) -> None:
         self._check_owner()
         if self._load_triggers():
+            self._apply_changed_triggers()
             self._handle_messages()
-        for job in sorted({r["job"] for r in self.records.values() if r["status"] in OPEN}):
+        else:
+            self._handle_messages(COMMAND_SUFFIX)  # the decisions of a person do not wait
+        jobs = sorted({r["job"] for r in self.records.values() if r["status"] in OPEN})
+        self._forget_problems("job ", jobs)
+        for job in jobs:
             try:
                 self._advance(job)
                 self._problem(f"job {job}", None)
@@ -100,7 +111,7 @@ class Orchestrator:
         self._watch_sources()
 
     def _load_triggers(self) -> bool:
-        """Load the triggers. If one is invalid, messages wait, so that none is lost."""
+        """Load the triggers. If one is invalid, the messages of workflows wait, so that none is lost."""
         try:
             self.triggers = check_unique(self._read_triggers())
         except ValueError as error:
@@ -131,10 +142,43 @@ class Orchestrator:
                 list(pool.map(read, changed))  # list() raises the first error
         return [self._cache[name]["trigger"] for name in versions]
 
+    def _apply_changed_triggers(self) -> None:
+        """Compare the waiting records with the new triggers, because no message may arrive for them."""
+        if self.triggers == self._applied:
+            return
+        triggers = {t.job_to_start: t for t in self.triggers}
+        for record in [r for r in self.records.values() if r["status"] == "waiting" and r["job"] in triggers]:
+            trigger = triggers[record["job"]]
+            if set(record["key"]) == set(trigger.run_key):
+                self._complete(record, trigger, list(record["inputs"].values()))
+            else:
+                self._move(record, trigger)
+        self._applied = self.triggers
+
+    def _move(self, record: dict, trigger: Trigger) -> None:
+        """The run key changed, so the messages of this record belong to another record."""
+        try:
+            moves = [
+                (trigger.key_of(message), accepted, message)
+                for message in record["inputs"].values()
+                if (accepted := [i for i in trigger.inputs if i.accepts(message)])
+            ]
+        except TriggerError:
+            return  # a message has no value for the new run key, a person decides
+        if not moves:
+            return
+        for key, accepted, message in moves:
+            self._add_inputs(trigger, key, accepted, message)
+        self._check_owner()
+        self._store.delete(f"runs/{record['id']}.json")
+        del self.records[record["id"]]
+
     # --- messages ---------------------------------------------------------
 
-    def _handle_messages(self) -> None:
+    def _handle_messages(self, suffix: str = "") -> None:
         for name in self._store.list("messages"):
+            if not name.endswith(suffix):
+                continue
             try:
                 message = self._store.read(name)
             except ValueError as error:
@@ -184,10 +228,24 @@ class Orchestrator:
             log.info("%s is already %s, a repeated message changes nothing", rid, record["status"])
             return
         inputs = {**record["inputs"], **{i.label: message for i in accepted}}
-        record = {**record, "inputs": inputs}
-        if all(i.label in inputs for i in trigger.inputs):
+        self._complete({**record, "inputs": inputs}, trigger, [])
+
+    def _complete(self, record: dict, trigger: Trigger, messages: list[dict]) -> None:
+        """Save the record. If all inputs are there, the workflow can start.
+
+        ``messages`` arrived for older versions of the trigger. A message that
+        no input accepts now stays in the record while it waits, because the
+        trigger can change again.
+        """
+        found = {i.label: message for i in trigger.inputs for message in messages if i.accepts(message)}
+        inputs = {**found, **record["inputs"]}
+        labels = [i.label for i in trigger.inputs]
+        if all(label in inputs for label in labels):
             record = {**record, "status": "queued", "queued_at": self._clock().isoformat()}
-        self._save(record)
+            inputs = {label: inputs[label] for label in labels}
+        elif inputs == self.records.get(record["id"], {}).get("inputs"):
+            return
+        self._save({**record, "inputs": inputs})
 
     def _command(self, message: dict, name: str) -> str | None:
         """``rerun`` and ``dismiss``, sent by a person with manage.py."""
@@ -239,6 +297,7 @@ class Orchestrator:
             self._reconcile(record, runs)
         if any(self.records[r["id"]]["status"] in IN_FLIGHT for r in in_flight):
             return  # one run of a workflow at a time, the others stay queued
+        # A new start is the only way to learn if an expired run still blocks the workflow.
         if queued and not any(run.state in ACTIVE_STATES for run in runs):
             self._start(min(queued, key=lambda r: (r["queued_at"], r["id"])), runs)
 
@@ -251,7 +310,6 @@ class Orchestrator:
             "started_at": self._clock().isoformat(),
             "error": None,
         }
-        self._check_owner()
         self._save(record)
         date = record["key"].get("date") or next(
             (m["date"] for m in record["inputs"].values() if m.get("date")), None
@@ -265,6 +323,10 @@ class Orchestrator:
                 self._unknown(record, f"a new run appeared while Datatailr refused the start: {error}", True)
             else:
                 self._save({**record, "status": "queued", "started_at": None, "error": str(error)})
+                newest = max(runs, key=lambda run: run.id, default=None)
+                if newest and newest.state == "expired":
+                    # This does not end by itself, so show it as a problem.
+                    raise StartRefused(f"run {newest.id} is expired, and Datatailr starts no new run: {error}") from None
             return
         except Exception as error:
             log.warning("the start of %s gave no clear answer: %s", record["id"], error)
@@ -312,8 +374,18 @@ class Orchestrator:
         if self._last_watch is not None and now - self._last_watch < self._watch_every:
             return
         self._last_watch = now
-        known = {(r["job"], r["run_id"]) for r in self.records.values()}
-        for job in sorted({i.job for t in self.triggers for i in t.inputs}):
+        known = {
+            (record["job"], run_id)
+            for record in self.records.values()
+            for run_id in (record["run_id"], *(attempt["run_id"] for attempt in record["past_attempts"]))
+        }
+        jobs = sorted({i.job for t in self.triggers for i in t.inputs})
+        self._forget_problems("input ", jobs)
+        for key, submitted in list(self._failed_at.items()):
+            old = submitted is not None and now - submitted >= self._failure_window
+            if old or key[0] not in jobs:
+                del self._failed_at[key], self.failures[key]
+        for job in jobs:
             try:
                 runs = self._jobs.runs(job)
             except Exception as error:
@@ -325,14 +397,22 @@ class Orchestrator:
                 seen = (job, run.id) in known or (job, run.id) in self.failures
                 if run.state in FAILED_STATES and recent and not seen:
                     log.error("ALERT %s failed: run %s is %s", job, run.id, run.state)
+                    self._failed_at[job, run.id] = run.submitted
                     self.failures[job, run.id] = {"job": job, "run_id": run.id, "state": run.state}
 
     # --- helpers ----------------------------------------------------------
 
     def _save(self, record: dict) -> None:
+        self._check_owner()
         record = {**record, "updated_at": self._clock().isoformat()}
         self._store.write(f"runs/{record['id']}.json", record)
         self.records[record["id"]] = record
+
+    def _forget_problems(self, prefix: str, jobs: list[str]) -> None:
+        """Remove the problems of workflows that nobody looks at any more."""
+        for subject in list(self.problems):
+            if subject.startswith(prefix) and subject.removeprefix(prefix) not in jobs:
+                self._problem(subject, None)
 
     def _problem(self, subject: str, text: str | None) -> None:
         if text is None:

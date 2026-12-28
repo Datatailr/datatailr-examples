@@ -91,3 +91,9 @@ def test_only_a_clear_refusal_counts_as_refused(monkeypatch, answer, error):
     monkeypatch.setattr(DatatailrJobs, "_workflow", lambda self, job: Workflow())
     with pytest.raises(error):
         DatatailrJobs("dev").start("x", "2026-01-31")
+
+
+def test_the_order_of_the_run_key_fields_does_not_make_another_run():
+    assert record_id("b", {"date": "2026-01-31", "product": "gas"}) == record_id(
+        "b", {"product": "gas", "date": "2026-01-31"}
+    )

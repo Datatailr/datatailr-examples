@@ -33,14 +33,17 @@ SHOWN_RECORDS = 200
 class Runner:
     """Repeats ``step`` for ever. An error ends one cycle and not the service."""
 
-    def __init__(self, orchestrator: Orchestrator, poll_seconds: float = 5, stale_seconds: float = 300):
+    def __init__(self, orchestrator: Orchestrator, poll_seconds: float = 5, stale_seconds: float = 300, handover_seconds: float = 15):
         self.orchestrator = orchestrator
         self.poll_seconds = poll_seconds
         self.stale_seconds = stale_seconds
+        # Longer than one save, so that the last save of an older instance is not missed.
+        self.handover_seconds = handover_seconds
         self.standby = False
         self.error: str | None = None
         self.last_success = time.monotonic()
         self._claimed = False
+        self._loaded = False
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="orchestrator", daemon=True)
 
@@ -56,6 +59,10 @@ class Runner:
             if not self._claimed:
                 self.orchestrator.claim()
                 self._claimed = True
+                self._stop.wait(self.handover_seconds)
+            if not self._loaded:
+                self.orchestrator.load()
+                self._loaded = True
             self.orchestrator.step()
         except NotOwner as error:
             # Do not claim again: two instances would take turns for ever.

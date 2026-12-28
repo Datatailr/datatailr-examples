@@ -83,7 +83,8 @@ class FakeJobs:
         return list(self.all.get(job, []))
 
     def start(self, job, run_date):
-        if any(run.state in ACTIVE_STATES for run in self.all.get(job, [])):
+        runs = self.all.get(job, [])
+        if any(run.state in ACTIVE_STATES for run in runs) or (runs and runs[-1].state == "expired"):
             raise StartRefused("already starting, running, pending or expired")
         if self.lose_request:
             raise RuntimeError("timeout")

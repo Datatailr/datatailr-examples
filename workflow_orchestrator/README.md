@@ -77,7 +77,7 @@ The service uses the triggers in blob storage, and the app changes them there. U
 | `python deploy.py triggers --replace` | Makes blob storage equal to the folder. This overwrites and removes changes from the app. |
 | `python deploy.py pull` | Makes the folder equal to blob storage, for example to commit the changes from the app. |
 
-The service reads a changed trigger in its next cycle. It keeps the other triggers in memory, so many triggers do not make a cycle slower. A change does not affect runs that are already queued or started.
+The service reads a changed trigger in its next cycle. It keeps the other triggers in memory, so many triggers do not make a cycle slower. A change does not affect runs that are already queued or started. The service compares each waiting run with the changed trigger. If you add a workflow to a trigger, only its messages that arrive after the change count.
 
 ### 3. Read the request
 
@@ -103,7 +103,7 @@ The function raises `LookupError` if a person started the workflow by hand.
 | The same message arrives twice | The second one changes nothing. |
 | The workflow to start is busy | The run stays `queued` until the workflow is free. |
 | A workflow fails or crashes | Nothing downstream starts. The log and the status page show the failure. |
-| A trigger file is invalid | All messages wait until the file is correct. |
+| A trigger file is invalid | The messages of workflows wait until the file is correct. `rerun` and `dismiss` still work. |
 | A message has no value for the run key | The message goes to `rejected/` with the reason. |
 | The service stops during a start | The service compares its record with the actual Datatailr runs. |
 | Nobody can tell if a start happened | The run becomes `unknown`, and the workflow starts no more runs until a person decides. |
@@ -138,7 +138,7 @@ The files are in the folder `workflow_orchestrator/<environment>/` of the user d
 
 Every five seconds, the service reads new messages, updates the run records and starts the workflows that are ready. It saves a record as `starting` before it calls Datatailr, so a crash cannot hide a start. It moves a message to `processed/` only after all records are saved. If it stops between two steps, it repeats the message, and the records show what is already done.
 
-Blob storage has no operation that writes a file only if it does not exist. For this reason, one service instance is the only writer of `runs/`. A new instance writes its id to `owner.json`, and an older instance then stops its work.
+Blob storage has no operation that writes a file only if it does not exist. For this reason, one service instance is the only writer of `runs/`. A new instance writes its id to `owner.json`, and an older instance then stops before its next save. The new instance waits 15 seconds before it loads the records, so it does not miss the last save of the older one.
 
 ```
 workflow_orchestrator/
