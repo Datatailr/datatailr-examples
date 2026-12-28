@@ -16,12 +16,16 @@ finds in blob storage. These two commands handle the differences:
 
 ``triggers`` and ``pull`` accept an environment: ``python deploy.py triggers prod``.
 Use it after you promote the jobs. The other targets deploy to dev.
+
+Only you can open the service and the app. To open them for a group, set
+ORCHESTRATOR_GROUP to its name each time that you deploy them.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -73,6 +77,32 @@ def deploy_workflows() -> None:
         sample(save_only=True)
 
 
+def access(env=os.environ) -> dict:
+    """Who can open the service and the app. Only you can, unless ORCHESTRATOR_GROUP names a group.
+
+    The group can open both, so its members can change the rules. Only you can
+    deploy, stop or promote them.
+    """
+    name = env.get("ORCHESTRATOR_GROUP", "").strip()
+    if not name:
+        return {}  # the default of Datatailr: only the user that deploys
+    from datatailr import ACL, Group, Permission, User
+
+    owner = User.signed_user()
+    readers = [owner, Group.get(name)]  # raises before the deployment if the group does not exist
+    return {
+        "acl": ACL(
+            {
+                Permission.READ: readers,
+                Permission.ACCESS: readers,
+                Permission.WRITE: [owner],
+                Permission.OPERATE: [owner],
+                Permission.PROMOTE: [owner],
+            }
+        )
+    }
+
+
 def deploy_service() -> None:
     from datatailr import Resources, Service
 
@@ -83,6 +113,7 @@ def deploy_service() -> None:
         entrypoint=main,
         resources=Resources(memory="512m", cpu=0.5),
         python_requirements=str(HERE / "requirements.txt"),
+        **access(),
     ).run()
     if not ok:
         raise SystemExit(f"The service did not deploy: {answer}")
@@ -99,6 +130,7 @@ def deploy_app() -> None:
         framework="fastapi",
         resources=Resources(memory="512m", cpu=0.25),
         python_requirements=str(HERE / "requirements.txt"),
+        **access(),
     ).run()
     if not ok:
         raise SystemExit(f"The app did not deploy: {answer}")

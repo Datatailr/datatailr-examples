@@ -170,7 +170,13 @@ Set these environment variables on the service. `ORCHESTRATOR_ROOT` must have th
 
 To use another environment, promote the workflows, the service and the app, and then run `python deploy.py triggers prod`.
 
-Every person who can open the Workflow Rules app can change the rules. Set an `acl` on the app in `deploy.py` to limit this.
+By default, only the user that deploys the service and the Workflow Rules app can open them. To open both for a group, set `ORCHESTRATOR_GROUP` to the name of the group in the shell that runs `deploy.py`:
+
+```bash
+ORCHESTRATOR_GROUP=analysts python deploy.py
+```
+
+Each member of the group can then change the rules. Only the user that deploys can stop, change or promote the service and the app. Set the variable in each deployment, because a deployment without it closes the access again.
 
 The user that runs the service needs permission to operate the workflows. The users that run the workflows need read and write permission on the blob folder.
 
