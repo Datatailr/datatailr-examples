@@ -1,0 +1,8 @@
+{
+  "job_to_start": "sample_report-daily",
+  "run_key": ["date"],
+  "when_all_finished": [
+    {"job": "sample_predict-daily", "match": {"status": "finished", "product": "gas"}},
+    {"job": "sample_predict-daily", "match": {"status": "finished", "product": "oil"}}
+  ]
+}

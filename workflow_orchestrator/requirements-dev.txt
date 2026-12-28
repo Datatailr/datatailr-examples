@@ -1,0 +1,3 @@
+datatailr
+httpx
+pytest
