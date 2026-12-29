@@ -1,0 +1,7 @@
+-r requirements.txt
+arcticdb==7.4.0
+httpx
+pytest
+nbformat
+nbclient
+ipykernel
