@@ -15,6 +15,7 @@ def deploy(target):
     if target in ("all", "service"):
         from arctic_demo.service import main
 
+        print(f"Deploying {name} in DEV with Blob prefix {name}-dev/ ...", flush=True)
         service = Service(
             name=name,
             entrypoint=main,
@@ -30,8 +31,11 @@ def deploy(target):
     if target in ("all", "explorer"):
         from arctic_demo import explorer
 
+        title = f"ArcticDB Explorer {User.signed_user().user_id}"
+        print(f"Deploying {title} in DEV ...", flush=True)
         app = App(
-            name=f"ArcticDB Explorer {User.signed_user().user_id}",
+            name=title,
+            app_section="ArcticDB",
             entrypoint=explorer,
             framework="fastapi",
             python_version="3.12",
@@ -42,6 +46,8 @@ def deploy(target):
         ok, result = app.run()
         if not ok:
             raise SystemExit(f"Explorer deployment failed: {result}")
+
+        print(f"Once the jobs start, open {title} in the ArcticDB section of the app launcher.")
 
     if target == "verify":
         from arctic_demo.check import verify_versions
@@ -56,6 +62,7 @@ def deploy(target):
         def check():
             verify_versions()
 
+        print(f"Submitting {name}-verify in DEV to check both sample versions ...", flush=True)
         check()
 
 

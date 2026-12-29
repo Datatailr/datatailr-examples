@@ -9,12 +9,13 @@ import threading
 from contextlib import contextmanager
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from arctic_demo import sample
 
+PAGE_SIZE = 1000
 Name = Annotated[str, Path(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$")]
 
 
@@ -72,8 +73,9 @@ def make_app(db, owner, gateway):
         version: int | None = None,
         start: str | None = None,
         end: str | None = None,
+        page: Annotated[int | None, Query(ge=0)] = None,
     ):
-        """Read an inclusive UTC interval at the latest or a selected version."""
+        """Read an inclusive UTC interval or a page counting back from the newest rows."""
         lib = existing(library)
         try:
             bounds = tuple(pd.to_datetime(t, format="ISO8601", utc=True) if t else None for t in (start, end))
@@ -82,13 +84,27 @@ def make_app(db, owner, gateway):
         except ValueError as exc:
             raise HTTPException(422, "Invalid ISO date range") from exc
         try:
-            item = lib.read(symbol, as_of=version, date_range=bounds if start or end else None)
+            if page is None:
+                item = lib.read(symbol, as_of=version, date_range=bounds if start or end else None)
+                total = len(item.data)
+            else:
+                if start or end:
+                    raise HTTPException(422, "Choose a page or a date range")
+                # Pin the row count and slice to the same version during concurrent appends.
+                selected = lib.read_metadata(symbol, as_of=version).version
+                total = lib.get_description(symbol, as_of=selected).row_count
+                stop = total - page * PAGE_SIZE
+                if stop <= 0:
+                    raise HTTPException(404, "Unknown page")
+                item = lib.read(symbol, as_of=selected, row_range=(max(0, stop - PAGE_SIZE), stop))
         except (NoDataFoundException, NoSuchVersionException) as exc:
             raise HTTPException(404, "Unknown symbol or version") from exc
         frame = item.data.reset_index()
         frame["ts"] = frame["ts"].map(lambda value: value.isoformat())
         return {
             "version": item.version,
+            "total": total,
+            "page_size": PAGE_SIZE if page is not None else None,
             "columns": list(frame.columns),
             "rows": frame.astype(object).where(frame.notna(), None).to_dict("records"),
         }

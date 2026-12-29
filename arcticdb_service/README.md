@@ -22,7 +22,7 @@ The script deploys two jobs in DEV. The SDK gives access to the deploying user b
 | `arcticdb-<user-id>` | Serves reads and writes with 0.5 CPU and 2 GiB of memory |
 | `ArcticDB Explorer <user-id>` | Browses data with 0.25 CPU and 768 MiB of memory |
 
-Wait for both jobs to start. Open **ArcticDB Explorer** in the app launcher. On the first start with an empty store the service writes 60 synthetic daily prices to `market_demo/NORTH` and appends 30 more. Choose **v0** to see the original series and **v1** to see all 90 rows. The chart displays the selected numeric column in observation order. The table shows the newest rows first.
+The script prints the DEV job names and storage prefix. Wait for both jobs to start, then open **ArcticDB Explorer** under **ArcticDB** in the app launcher. On the first start with an empty store the service writes 60 synthetic daily prices to `market_demo/NORTH` and appends 30 more. Choose **v0** to see the original series and **v1** to see all 90 rows. The chart displays the selected numeric column in observation order. The table shows the newest rows first. For series longer than 1,000 rows, use **Older** and **Newer** to move between pages. The chart and range selector apply to the current page. Browsing keeps the selected version fixed. Choose **Refresh** to load the latest version.
 
 Run `python deploy.py verify` for an independent workflow that checks both versions against the synthetic data. Input files and cloud credentials are unnecessary. To update just one component, use `python deploy.py service` or `python deploy.py explorer`. Reusing the same owner reuses the jobs and storage prefix.
 
@@ -56,7 +56,7 @@ The default mode rejects existing symbols. Use `mode="replace"` only when you in
 - The service runs a single writer. ArcticDB uses the S3 interface on a loopback socket in the same container. A separate Python process translates requests into Datatailr Blob operations. The gateway adapts the [Neon Postgres example](https://github.com/Datatailr/datatailr-examples/tree/main/neon_postgres/s3_gateway) and is included here so the template works on its own.
 - The gateway stores objects under `arcticdb-<user-id>-dev/` in the platform user-data bucket. Redeploying the service leaves the stored data in place. Keep this prefix exclusive to this service. Do not promote the sample with the same prefix or run multiple writers against it.
 - Service access and Blob permissions are separate. Check the underlying Blob ACLs before using private data. Keep the unauthenticated S3 gateway on loopback. The Explorer calls the service as the app owner, so keep the app owner-only.
-- The API accepts up to 50,000 rows per write, subject to ingress limits. It exchanges scalar columns as JSON and reserves `ts` for UTC timestamps. Nested Python objects and exact pandas dtype preservation are outside the example. Reads materialize the selected interval in memory. The Explorer loads the selected version and displays up to its last 1,000 rows. Prefer bounded reads from Python for large series.
+- The API accepts up to 50,000 rows per write, subject to ingress limits. It exchanges scalar columns as JSON and reserves `ts` for UTC timestamps. Nested Python objects and exact pandas dtype preservation are outside the example. The Explorer requests at most 1,000 rows per page using ArcticDB row ranges. From Python, use `db.read_page("market_demo", "NORTH", version=1, page=0)` for the newest page as JSON. For DataFrames, `db.read()` loads the selected interval in memory. Supply date bounds for large series.
 - Stop the service and app from the Jobs page when finished. The verification workflow runs once on demand.
 
 ## Run locally
@@ -76,4 +76,4 @@ python -m uvicorn arctic_demo.explorer:app --host 127.0.0.1 --port 8111
 
 Open [Explorer](http://127.0.0.1:8111/) or [the API documentation](http://127.0.0.1:8100/docs). Set `LOCAL = True` in the notebook or use `ArcticClient(local=True)`. Stop each local server with Ctrl+C. Restart the service to confirm that the data persists.
 
-Run `python -m pytest -q` from this directory to test the gateway, access checks, versioned reads, date bounds, append rules and recovery using temporary local storage.
+Run `python -m pytest -q` from this directory to test the Explorer, gateway, access checks, versioned reads, paging, date bounds, append rules and recovery. Tests use temporary local storage and a simulated Datatailr Blob client.

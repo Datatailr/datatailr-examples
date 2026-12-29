@@ -75,3 +75,26 @@ def test_internal_client(monkeypatch):
     with pytest.raises(ValueError):
         client.read("../invalid", "DEMO")
     client.session.request.assert_not_called()
+
+
+def test_pages_are_bounded_and_versioned(api):
+    api.headers["X-Datatailr-User"] = '{"name":"owner"}'
+    url = "/libraries/market_demo/LARGE"
+    # Repeated timestamps at page boundaries must not skip or duplicate rows.
+    rows = [{"ts": "2025-01-01T00:00:00+00:00", "value": i} for i in range(2001)]
+    assert api.post(url, json={"rows": rows}).status_code == 200
+    latest = api.get(url, params={"page": 0}).json()
+    assert latest["total"] == 2001
+    assert latest["page_size"] == 1000
+    assert latest["rows"] == rows[-1000:]
+
+    extra = [{"ts": "2025-01-02T00:00:00+00:00", "value": 2001}]
+    assert api.post(url + "?mode=append", json={"rows": extra}).status_code == 200
+    assert api.get(url + "?page=0").json()["total"] == 2002
+    assert api.get(url + "?page=1&version=0").json()["rows"] == rows[1:1001]
+    assert api.get(url + "?page=2&version=0").json()["rows"] == rows[:1]
+    assert api.get(url + "?page=3").status_code == 404
+    assert api.get(url + "?page=0&version=100").status_code == 404
+    assert api.get(url + "?page=-1").status_code == 422
+    assert api.get(url + "?page=0&start=2025-01-01").status_code == 422
+    assert api.get(url).json()["rows"] == rows + extra

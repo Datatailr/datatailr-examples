@@ -66,6 +66,9 @@ tr:hover{background:#f0fcfa}
 </section>
 <section>
 <div class="row"><h2>Data preview</h2><span id="count" class="muted"></span></div>
+<div id="pager" hidden>
+<div class="row"><button id="older">Older</button><span id="pageInfo" class="muted"></span><button id="newer">Newer</button></div>
+</div>
 <div class="table"><table><thead></thead><tbody></tbody></table></div>
 </section>
 </div>
@@ -75,7 +78,7 @@ const byId = id => document.getElementById(id);
 const library = byId('library'), symbol = byId('symbol'), version = byId('version');
 const column = byId('column'), range = byId('range'), canvas = byId('chart');
 const tip = byId('tip'), content = byId('content'), statusBox = byId('status');
-let rows = [], total = 0;
+let rows = [], total = 0, page = 0, pages = 1;
 const number = x => typeof x === 'number' ? x.toLocaleString('en-US',{maximumFractionDigits:6}) : x ?? '—';
 const date = ts => new Date(ts).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
 function options(select, values, preferred) {
@@ -88,7 +91,7 @@ async function fetchJSON(path) {
   if (!response.ok) throw Error(response.status === 404 ? 'Version unavailable. Refresh to see the latest data.' : 'Cannot reach ArcticDB. Check the service and refresh.');
   return response.json();
 }
-async function load(stage) {
+async function load(stage, nextPage=0) {
   const fields = document.querySelectorAll('form select,button');
   fields.forEach(f=>f.disabled=true);
   statusBox.textContent='Loading time series…';
@@ -99,15 +102,19 @@ async function load(stage) {
     const path='/'+encodeURIComponent(library.value);
     if (stage === 'all' || stage === 'library') options(symbol,await fetchJSON(path),'NORTH');
     if (!symbol.value) throw Error('No symbols in this library.');
-    const suffix=stage==='version' ? '?version='+version.value : '';
+    const suffix=stage==='version' || stage==='page' ? '?version='+version.value+'&page='+nextPage : '';
     const data=await fetchJSON(path+'/'+encodeURIComponent(symbol.value)+suffix);
-    if (stage!=='version') {
+    if (stage!=='version' && stage!=='page') {
       version.replaceChildren();
       for(let i=data.version;i>=Math.max(0,data.version-99);i--) {
         version.add(new Option('v'+i+(i===data.version?' · Latest':''),i));
       }
     }
     rows=data.rows; total=data.total;
+    page=nextPage; pages=Math.ceil(total/data.page_size);
+    byId('pager').hidden=pages<=1;
+    byId('pageInfo').textContent='Page '+(page+1)+' of '+pages;
+    range.options[0].textContent=pages>1?'All rows on page':'All rows';
     if (!rows.length) throw Error('No rows in this version.');
     const numeric=Object.keys(rows[0]).filter(k=>rows.some(r=>Number.isFinite(r[k])));
     options(column,numeric,'close');
@@ -115,13 +122,18 @@ async function load(stage) {
     statusBox.textContent=''; content.hidden=false;
     render();
   } catch(error) {statusBox.textContent=error.message}
-  finally {fields.forEach(f=>f.disabled=false)}
+  finally {
+    fields.forEach(f=>f.disabled=false);
+    byId('older').disabled=page+1>=pages;
+    byId('newer').disabled=page===0;
+  }
 }
 function render(){
   const visible=rows.slice(-Number(range.value));
   const keys=Object.keys(rows[0]);
   const head=document.querySelector('thead'), body=document.querySelector('tbody');
   head.replaceChildren(); body.replaceChildren();
+  document.querySelector('.table').scrollTop=0;
   const tr=head.insertRow();
   keys.forEach(k=>{const th=document.createElement('th'); th.textContent=k==='ts'?'Timestamp (UTC)':k; tr.append(th)});
   for(const row of visible.slice().reverse()){
@@ -178,6 +190,8 @@ function draw(){
 canvas.onpointerleave=()=>tip.hidden=true;
 document.querySelector('form').onsubmit=e=>{e.preventDefault();load('all')};
 for(const select of [library,symbol,version]) select.onchange=()=>load(select.id);
+byId('older').onclick=()=>load('page',page+1);
+byId('newer').onclick=()=>load('page',page-1);
 column.onchange=draw;range.onchange=render;
 window.addEventListener('resize',draw);load('all');
 </script>

@@ -54,6 +54,13 @@ class ArcticClient:
     def symbols(self, library):
         return self._request(f"libraries/{_name(library)}")
 
+    def read_page(self, library, symbol, *, version=None, page=0):
+        """Return a JSON preview, counting pages from the most recent rows."""
+        return self._request(
+            f"libraries/{_name(library)}/{_name(symbol)}",
+            params={"version": version, "page": page},
+        )
+
     def read(self, library, symbol, *, version=None, start=None, end=None):
         data = self._request(
             f"libraries/{_name(library)}/{_name(symbol)}",

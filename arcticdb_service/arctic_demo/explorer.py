@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 import requests
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse
 
 from arctic_demo.client import ArcticClient
@@ -45,19 +45,12 @@ def symbols(library: str):
 
 
 @app.get("/catalog/{library}/{symbol}")
-def data(library: str, symbol: str, version: int | None = None):
+def data(library: str, symbol: str, version: int | None = None, page: int = Query(0, ge=0)):
     try:
-        frame = client().read(library, symbol, version=version)
+        return client().read_page(library, symbol, version=version, page=page)
     except ValueError as exc:
         raise HTTPException(422, "Invalid name") from exc
     except requests.HTTPError as exc:
         if exc.response.status_code == 404:
-            raise HTTPException(404, "Version unavailable") from exc
+            raise HTTPException(404, "Version or page unavailable") from exc
         raise
-    rows = frame.tail(1000).reset_index()
-    rows["ts"] = rows.ts.map(lambda ts: ts.isoformat())
-    return {
-        "version": frame.attrs["version"],
-        "total": len(frame),
-        "rows": rows.astype(object).where(rows.notna(), None).to_dict("records"),
-    }
