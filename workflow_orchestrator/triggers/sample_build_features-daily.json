@@ -1,0 +1,7 @@
+{
+  "job_to_start": "sample_build_features-daily",
+  "run_key": ["date", "product"],
+  "when_all_finished": [
+    {"job": "sample_load_prices-daily", "match": {"status": "finished"}}
+  ]
+}

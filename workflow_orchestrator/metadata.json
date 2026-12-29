@@ -1,0 +1,15 @@
+{
+    "name": "Workflow Orchestrator",
+    "description": "A service that starts workflows when the workflows they depend on finish. Triggers, messages and run records are JSON files in blob storage, so a message waits while the service is down and a repeated message starts nothing twice. A small web app shows and changes the triggers.",
+    "tags": [
+        "workflow",
+        "orchestration",
+        "dependencies",
+        "triggers",
+        "service",
+        "app",
+        "fastapi",
+        "blob"
+    ],
+    "author": "Datatailr"
+}

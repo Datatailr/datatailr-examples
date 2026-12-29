@@ -1,0 +1,8 @@
+{
+  "job_to_start": "sample_predict-daily",
+  "run_key": ["date", "product"],
+  "when_all_finished": [
+    {"job": "sample_build_features-daily", "match": {"status": "finished"}},
+    {"job": "sample_compute_volatility-daily", "match": {"status": "finished"}}
+  ]
+}

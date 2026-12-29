@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="__BASE__">
+<title>Workflow Rules</title>
+<link rel="stylesheet" href="static/style.css">
+<script src="static/app.js" defer></script>
+</head>
+<body>
+<main id="page"><p class="muted">Loading…</p></main>
+<datalist id="workflows"></datalist>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <form method="dialog" class="actions">
+    <button value="yes" class="danger">Delete rule</button>
+    <button value="no" class="secondary" autofocus>Keep rule</button>
+  </form>
+</dialog>
+</body>
+</html>
