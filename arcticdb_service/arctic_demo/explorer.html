@@ -106,7 +106,8 @@ async function load(stage, nextPage=0) {
     const data=await fetchJSON(path+'/'+encodeURIComponent(symbol.value)+suffix);
     if (stage!=='version' && stage!=='page') {
       version.replaceChildren();
-      for(let i=data.version;i>=Math.max(0,data.version-99);i--) {
+      const versions=data.versions ?? Array.from({length:Math.min(100,data.version+1)},(_,i)=>data.version-i);
+      for(const i of versions) {
         version.add(new Option('v'+i+(i===data.version?' · Latest':''),i));
       }
     }

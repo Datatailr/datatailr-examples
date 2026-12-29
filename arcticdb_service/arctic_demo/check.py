@@ -14,3 +14,10 @@ def verify_versions():
         actual = client.read(sample.LIBRARY, sample.SYMBOL, version=version)
         pd.testing.assert_frame_equal(actual, expected, check_freq=False)
         print(f"Verified {len(actual)} rows at version {version}")
+
+
+@task()
+def expire_live():
+    from arctic_demo.settings import live_libraries
+
+    print(ArcticClient().retain_live(apply=True, libraries=live_libraries()))

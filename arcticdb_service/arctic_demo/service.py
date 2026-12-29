@@ -14,6 +14,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from arctic_demo import sample
+from arctic_demo.settings import has_access, live_libraries, storage_bucket
 
 PAGE_SIZE = 1000
 Name = Annotated[str, Path(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$")]
@@ -21,6 +22,11 @@ Name = Annotated[str, Path(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$")]
 
 class Batch(BaseModel):
     rows: list[dict[str, str | float | int | bool | None]] = Field(min_length=1, max_length=50000)
+
+
+class RetentionRequest(BaseModel):
+    apply: bool = Field(default=False, strict=True)
+    libraries: list[str] | None = None
 
 
 def make_app(db, owner, gateway):
@@ -32,7 +38,7 @@ def make_app(db, owner, gateway):
         SchemaException,
     )
 
-    def check_owner(request: Request):
+    def authorize(request: Request):
         # The platform verifies the signed header before forwarding a request.
         if owner is None:  # Local demonstration on loopback only.
             return
@@ -40,12 +46,19 @@ def make_app(db, owner, gateway):
             identity = json.loads(request.headers.get("x-datatailr-user", "null"))
         except ValueError as exc:
             raise HTTPException(403, "Invalid identity") from exc
-        if not isinstance(identity, dict) or identity.get("name") != owner:
-            raise HTTPException(403, "Owner access required")
+        name = identity.get("name") if isinstance(identity, dict) else None
+        if (
+            not isinstance(name, str)
+            or not name
+            or not has_access(name, owner, write=request.method == "POST")
+        ):
+            raise HTTPException(403, "Access denied")
+        return name
 
     app = FastAPI(title="ArcticDB")
-    routes = APIRouter(dependencies=[Depends(check_owner)])
+    routes = APIRouter(dependencies=[Depends(authorize)])
     writer = threading.Lock()
+    live = live_libraries()
 
     @app.get("/health", response_class=PlainTextResponse)
     def health():
@@ -76,6 +89,13 @@ def make_app(db, owner, gateway):
         page: Annotated[int | None, Query(ge=0)] = None,
     ):
         """Read an inclusive UTC interval or a page counting back from the newest rows."""
+        if library in live:
+            # Keep an in-flight page read from racing the pruning of its version.
+            with writer:
+                return read_rows(library, symbol, version, start, end, page)
+        return read_rows(library, symbol, version, start, end, page)
+
+    def read_rows(library, symbol, version, start, end, page):
         lib = existing(library)
         try:
             bounds = tuple(pd.to_datetime(t, format="ISO8601", utc=True) if t else None for t in (start, end))
@@ -103,6 +123,11 @@ def make_app(db, owner, gateway):
         frame["ts"] = frame["ts"].map(lambda value: value.isoformat())
         return {
             "version": item.version,
+            "versions": (
+                sorted((key.version for key in lib.list_versions(symbol)), reverse=True)[:100]
+                if library in live and page is not None and version is None
+                else None
+            ),
             "total": total,
             "page_size": PAGE_SIZE if page is not None else None,
             "columns": list(frame.columns),
@@ -127,6 +152,8 @@ def make_app(db, owner, gateway):
         if frame.isin([float("inf"), float("-inf")]).any().any():
             raise HTTPException(422, "Infinite values are unsupported")
         with writer:
+            if library in live and mode == "replace":
+                raise HTTPException(409, "Live feeds only support create and append")
             lib = existing(library) if mode == "append" else db.get_library(library, create_if_missing=True)
             present = lib.has_symbol(symbol)
             if present and mode == "create":
@@ -142,12 +169,23 @@ def make_app(db, owner, gateway):
                 raise HTTPException(422, "Unsupported column type or incompatible schema") from exc
         return {"library": library, "symbol": symbol, "version": result.version, "rows_written": len(frame)}
 
+    @routes.post("/retention")
+    def retention(policy: RetentionRequest, caller: Annotated[str | None, Depends(authorize)]):
+        from arctic_demo.retention import retain_live
+
+        if caller != owner:
+            raise HTTPException(403, "Only the owner can manage retention")
+        if policy.apply and (not live or sorted(policy.libraries or []) != live):
+            raise HTTPException(409, "Confirm the exact live library list configured on the service")
+        with writer:
+            return retain_live(db, live, apply=policy.apply)
+
     app.include_router(routes)
     return app
 
 
 @contextmanager
-def storage(bucket, local_dir=None):
+def storage(bucket, local_dir=None, *, seed=True):
     """Keep native S3 requests and the gateway in separate Python processes."""
     import arcticdb
 
@@ -178,7 +216,7 @@ def storage(bucket, local_dir=None):
         # Dummy credentials are only used on the private loopback connection.
         uri = f"s3://127.0.0.1:{bucket}?port={port}&region=us-east-1&access=local&secret=local&use_virtual_addressing=false"
         db = arcticdb.Arctic(uri)
-        if not db.list_libraries():
+        if seed and not db.list_libraries():
             demo = db.create_library(sample.LIBRARY)
             frame = sample.prices()
             demo.write(sample.SYMBOL, frame.iloc[: sample.SPLIT])
@@ -197,7 +235,9 @@ def main(port):
     import uvicorn
 
     owner = os.environ["ARCTIC_OWNER"]
-    with storage(os.environ["ARCTIC_BUCKET"]) as (db, gateway):
+    environment = os.environ["DATATAILR_JOB_ENVIRONMENT"]
+    bucket = storage_bucket(os.environ["ARCTIC_PREFIX"], environment)
+    with storage(bucket, seed=environment == "dev" and os.environ.get("ARCTIC_SEED") == "1") as (db, gateway):
         uvicorn.run(make_app(db, owner, gateway), host="0.0.0.0", port=int(port))
 
 
