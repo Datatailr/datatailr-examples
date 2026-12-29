@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArcticDB Explorer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#162f44;background:#f3f6f9;font:15px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{background:#102b42;color:white}
+nav,main{max-width:1280px;margin:auto;padding:0 4%}
+nav,.row,form,.filters{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+nav{height:74px;font-size:22px;letter-spacing:-.6px}
+nav span{font-weight:350;color:#cae4f0}
+nav small{margin-left:auto;color:#c3d7e5;letter-spacing:0;font-size:14px}
+main{padding-bottom:32px}
+form{padding:24px 0;align-items:end}
+label{display:grid;gap:7px;color:#496076;font-size:13px;font-weight:550;flex:1}
+select,button{font:inherit;color:#163950;border:1px solid #c9d6df;background:white;padding:8px 12px;border-radius:7px;cursor:pointer;min-height:39px}
+label select{font-size:15px;width:100%}
+button{color:white;background:#076854;border:0;font-weight:600;padding-inline:19px}
+button:hover{background:#0a564a}
+button:disabled{opacity:.65}
+section{background:white;border:1px solid #dae4eb;border-radius:12px;margin-bottom:18px;overflow:hidden}
+.row{justify-content:space-between;padding:19px 24px}
+h2{font-size:17px;margin:0;font-weight:650}
+.muted,#status{color:#576d80;font-size:13px}
+#status:not(:empty){padding:16px 0}
+#value{font-size:30px;font-weight:650;letter-spacing:-1px;margin-right:12px}
+#change{color:#076854;font-size:14px;font-weight:600}
+#plot{padding:0 20px 8px;position:relative}
+#chart{width:100%;height:235px;display:block}
+#tip{position:absolute;top:8px;color:white;background:#112c43;padding:8px 12px;border-radius:5px;pointer-events:none;font-size:13px}
+.table{overflow:auto;max-height:400px}
+table{width:100%;border-collapse:collapse;text-align:right;font:14px ui-monospace,monospace}
+th,td{padding:12px 24px;border-top:1px solid #e6edf2;white-space:nowrap}
+th{font:600 13px system-ui;color:#405c71;background:#f4f8fb;position:sticky;top:0}
+th:first-child,td:first-child{text-align:left}
+tr:hover{background:#f0fcfa}
+@media(max-width:680px){nav small{display:none}form label{min-width:42%}.row{padding:16px}th,td{padding:11px}#chart{height:190px}}
+</style>
+</head>
+<body>
+<header><nav>
+<svg width="42" height="38" viewBox="0 0 42 38" aria-hidden="true"><path fill="#51ded2" d="M0 32 17 3l16 29H22l-6-11-6 11Z"/><path fill="#b5ecff" d="m21 11 5-8 16 29H32Z"/></svg>
+<strong>ArcticDB <span>Explorer</span></strong><small>Versioned time series</small>
+</nav></header>
+<main>
+<form>
+<label>Library<select id="library"></select></label>
+<label>Symbol<select id="symbol"></select></label>
+<label>Version<select id="version"></select></label>
+<button>Refresh</button>
+</form>
+<div id="status" role="status"></div>
+<div id="content" hidden>
+<section id="series">
+<div class="row">
+<div><div id="metric" class="muted"></div><span id="value"></span><span id="change"></span></div>
+<div class="filters">
+<select aria-label="Numeric column" id="column"></select>
+<select aria-label="Range" id="range"><option value="0">All rows</option><option value="30">Last 30 rows</option><option value="10">Last 10 rows</option></select>
+</div>
+</div>
+<div id="plot"><canvas id="chart" aria-label="Time series"></canvas><span id="tip" hidden></span></div>
+</section>
+<section>
+<div class="row"><h2>Data preview</h2><span id="count" class="muted"></span></div>
+<div id="pager" hidden>
+<div class="row"><button id="older">Older</button><span id="pageInfo" class="muted"></span><button id="newer">Newer</button></div>
+</div>
+<div class="table"><table><thead></thead><tbody></tbody></table></div>
+</section>
+</div>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const library = byId('library'), symbol = byId('symbol'), version = byId('version');
+const column = byId('column'), range = byId('range'), canvas = byId('chart');
+const tip = byId('tip'), content = byId('content'), statusBox = byId('status');
+let rows = [], total = 0, page = 0, pages = 1;
+const number = x => typeof x === 'number' ? x.toLocaleString('en-US',{maximumFractionDigits:6}) : x ?? '—';
+const date = ts => new Date(ts).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
+function options(select, values, preferred) {
+  const chosen = values.includes(select.value) ? select.value : preferred;
+  select.replaceChildren(...values.map(v => new Option(v, v)));
+  if (values.includes(chosen)) select.value = chosen;
+}
+async function fetchJSON(path) {
+  const response = await fetch('./catalog' + path, {cache:'no-store'});
+  if (!response.ok) throw Error(response.status === 404 ? 'Version unavailable. Refresh to see the latest data.' : 'Cannot reach ArcticDB. Check the service and refresh.');
+  return response.json();
+}
+async function load(stage, nextPage=0) {
+  const fields = document.querySelectorAll('form select,button');
+  fields.forEach(f=>f.disabled=true);
+  statusBox.textContent='Loading time series…';
+  content.hidden=true;
+  try {
+    if (stage === 'all') options(library,await fetchJSON(''),'market_demo');
+    if (!library.value) throw Error('No libraries yet. Write a series from the notebook, then refresh.');
+    const path='/'+encodeURIComponent(library.value);
+    if (stage === 'all' || stage === 'library') options(symbol,await fetchJSON(path),'NORTH');
+    if (!symbol.value) throw Error('No symbols in this library.');
+    const suffix=stage==='version' || stage==='page' ? '?version='+version.value+'&page='+nextPage : '';
+    const data=await fetchJSON(path+'/'+encodeURIComponent(symbol.value)+suffix);
+    if (stage!=='version' && stage!=='page') {
+      version.replaceChildren();
+      const versions=data.versions ?? Array.from({length:Math.min(100,data.version+1)},(_,i)=>data.version-i);
+      for(const i of versions) {
+        version.add(new Option('v'+i+(i===data.version?' · Latest':''),i));
+      }
+    }
+    rows=data.rows; total=data.total;
+    page=nextPage; pages=Math.ceil(total/data.page_size);
+    byId('pager').hidden=pages<=1;
+    byId('pageInfo').textContent='Page '+(page+1)+' of '+pages;
+    range.options[0].textContent=pages>1?'All rows on page':'All rows';
+    if (!rows.length) throw Error('No rows in this version.');
+    const numeric=Object.keys(rows[0]).filter(k=>rows.some(r=>Number.isFinite(r[k])));
+    options(column,numeric,'close');
+    byId('series').hidden=!numeric.length;
+    statusBox.textContent=''; content.hidden=false;
+    render();
+  } catch(error) {statusBox.textContent=error.message}
+  finally {
+    fields.forEach(f=>f.disabled=false);
+    byId('older').disabled=page+1>=pages;
+    byId('newer').disabled=page===0;
+  }
+}
+function render(){
+  const visible=rows.slice(-Number(range.value));
+  const keys=Object.keys(rows[0]);
+  const head=document.querySelector('thead'), body=document.querySelector('tbody');
+  head.replaceChildren(); body.replaceChildren();
+  document.querySelector('.table').scrollTop=0;
+  const tr=head.insertRow();
+  keys.forEach(k=>{const th=document.createElement('th'); th.textContent=k==='ts'?'Timestamp (UTC)':k; tr.append(th)});
+  for(const row of visible.slice().reverse()){
+    const tr=body.insertRow();
+    keys.forEach(k=>tr.insertCell().textContent=k==='ts'?row.ts.replace('T',' ').replace('+00:00',''):number(row[k]));
+  }
+  byId('count').textContent=visible.length+' of '+total+' rows · Newest first';
+  draw();
+}
+function draw(){
+  tip.hidden=true;
+  if(content.hidden || !column.value) return;
+  const points=rows.slice(-Number(range.value)).filter(r=>Number.isFinite(r[column.value]));
+  const values=points.map(r=>r[column.value]), last=values.at(-1);
+  byId('metric').textContent=symbol.value+' / '+column.value+' · '+(points.at(-1)?.ts.slice(0,10) || 'No values');
+  byId('value').textContent=number(last);
+  const delta=last-values[0], change=byId('change');
+  change.textContent=Number.isFinite(delta)?(delta>0?'+':'')+number(delta)+' over range':'';
+  change.style.color=delta<0?'#b6414e':'#076854';
+  const w=canvas.clientWidth, h=canvas.clientHeight, scale=window.devicePixelRatio;
+  canvas.width=w*scale; canvas.height=h*scale;
+  const ctx=canvas.getContext('2d'); ctx.scale(scale,scale);
+  if (!points.length) {canvas.onpointermove=null;return}
+  const floor=Math.min(...values), ceiling=Math.max(...values), pad=(ceiling-floor || 1)*.08;
+  const low=floor-pad, high=ceiling+pad, bottom=h-34;
+  const x=i=>65+(w-95)*i/Math.max(1,points.length-1);
+  const y=v=>bottom-(bottom-8)*(v-low)/(high-low);
+  ctx.font='12px system-ui'; ctx.fillStyle='#577085'; ctx.textAlign='right';
+  for(let i=0;i<=4;i++){
+    const v=low+(high-low)*i/4;
+    ctx.fillText(v.toFixed(2),54,y(v)+4);
+    ctx.fillStyle='#e6edf3'; ctx.fillRect(64,y(v),w-90,1); ctx.fillStyle='#577085';
+  }
+  const ticks=Math.min(points.length,w>600?7:3);
+  ctx.textAlign='center';
+  for(let t=0;t<ticks;t++){
+    const i=Math.round(t*(points.length-1)/Math.max(1,ticks-1));
+    ctx.fillText(date(points[i].ts),x(i),h-10);
+  }
+  const line=new Path2D();
+  values.forEach((v,i)=>line.lineTo(x(i),y(v)));
+  const fill=ctx.createLinearGradient(0,0,0,bottom);
+  fill.addColorStop(0,'#3ecfb77a'); fill.addColorStop(1,'#3ecfb706');
+  ctx.lineWidth=2.6;ctx.lineJoin='round';ctx.strokeStyle='#008576';ctx.stroke(line);
+  line.lineTo(x(values.length-1),bottom);line.lineTo(x(0),bottom);
+  ctx.fillStyle=fill;ctx.fill(line);
+  ctx.fillStyle='#008576';ctx.beginPath();ctx.arc(x(values.length-1),y(last),4,0,2*Math.PI);ctx.fill();
+  canvas.onpointermove=e=>{
+    const i=Math.max(0,Math.min(values.length-1,Math.round((e.offsetX-65)*(values.length-1)/(w-95))));
+    tip.textContent=date(points[i].ts)+' · '+number(values[i]);
+    tip.hidden=false;tip.style.left=Math.min(x(i)+20,w-tip.offsetWidth+20)+'px';
+  };
+}
+canvas.onpointerleave=()=>tip.hidden=true;
+document.querySelector('form').onsubmit=e=>{e.preventDefault();load('all')};
+for(const select of [library,symbol,version]) select.onchange=()=>load(select.id);
+byId('older').onclick=()=>load('page',page+1);
+byId('newer').onclick=()=>load('page',page-1);
+column.onchange=draw;range.onchange=render;
+window.addEventListener('resize',draw);load('all');
+</script>
+</body>
+</html>

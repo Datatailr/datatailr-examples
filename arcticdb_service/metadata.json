@@ -1,0 +1,6 @@
+{
+    "name": "ArcticDB",
+    "description": "Store versioned pandas time series in Datatailr Blob. Explore symbols and previous versions in a web app, notebook or workflow.",
+    "tags": ["arcticdb", "database", "time-series", "pandas", "blob", "service", "app", "fastapi", "notebook", "workflow"],
+    "author": "Datatailr"
+}
