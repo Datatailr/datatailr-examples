@@ -16,6 +16,7 @@ It is intended to include two types of content:
 
 The main package in this repository is:
 - `datatailr_demo/` - deployment-ready examples covering services, pipelines, dashboards, and Excel add-ins
+- `valuation_desk/` - an Excel add-in that builds a DCF and a comps table from SEC filings and publishes numbered model versions
 
 See `datatailr_demo/README.md` for detailed commands and component-level documentation.
 
