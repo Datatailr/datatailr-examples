@@ -5,8 +5,8 @@ from unittest.mock import Mock
 import pytest
 from fastapi.testclient import TestClient
 
-from arctic_demo.client import ArcticClient
-from arctic_demo.service import make_app, storage
+from arctic_service.arctic_client import ArcticClient
+from arctic_service.service import make_app, storage
 
 
 @pytest.fixture
@@ -98,3 +98,17 @@ def test_pages_are_bounded_and_versioned(api):
     assert api.get(url + "?page=-1").status_code == 422
     assert api.get(url + "?page=0&start=2025-01-01").status_code == 422
     assert api.get(url).json()["rows"] == rows + extra
+
+
+def test_all_write_modes_enforce_request_limit(api):
+    from arctic_service.arctic_client import MAX_WRITE_ROWS
+
+    api.headers["X-Datatailr-User"] = '{"name":"owner"}'
+    for mode in ("create", "append", "replace"):
+        response = api.post(
+            "/libraries/quotes/A",
+            params={"mode": mode},
+            json={"rows": [{"ts": "2025-01-01T00:00:00Z", "n": 1}] * (MAX_WRITE_ROWS + 1)},
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"][0]["type"] == "too_long"

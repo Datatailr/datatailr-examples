@@ -21,7 +21,7 @@ from anyio import open_file
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import StreamingResponse
 
-from arctic_demo.gateway.backends import (
+from arctic_service.gateway.backends import (
     Backend,
     DatatailrBlobBackend,
     LocalDirBackend,

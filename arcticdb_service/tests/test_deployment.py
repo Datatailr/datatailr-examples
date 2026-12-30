@@ -12,10 +12,10 @@ from datatailr.utils import list_to_env_vars
 from fastapi.testclient import TestClient
 
 import deploy
-from arctic_demo import service
-from arctic_demo.client import ArcticClient
-from arctic_demo.service import make_app, storage
-from arctic_demo.settings import storage_bucket
+from arctic_service import service
+from arctic_service.arctic_client import ArcticClient
+from arctic_service.service import make_app, storage
+from arctic_service.settings import storage_bucket
 
 
 def test_environment_specific_store():

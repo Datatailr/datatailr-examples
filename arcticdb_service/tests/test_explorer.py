@@ -6,8 +6,8 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from arctic_demo import explorer
-from arctic_demo.client import ArcticClient
+from arctic_service import explorer
+from arctic_service.arctic_client import ArcticClient
 
 
 @pytest.fixture
