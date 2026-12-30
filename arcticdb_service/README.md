@@ -4,6 +4,62 @@ Store Polars and pandas time series in Datatailr Blob and retrieve a previous ve
 
 ![ArcticDB Explorer showing 90 synthetic trading days and a table of daily prices](screenshot.png)
 
+## Connect to a deployed database
+
+On a Datatailr workstation or in a job in the **same environment** as the service, paste this into a new Python cell. Replace `arcticdb-42` with the service name shown in Jobs. You need access to the service and the `requests` and `polars` packages. You can run the example without downloading any files.
+
+```python
+import polars as pl
+import requests
+
+base = "http://arcticdb-42"
+
+def read(path, **params):
+    response = requests.get(
+        base + path, params=params, headers={"Connection": "close"}, timeout=120
+    )
+    response.raise_for_status()
+    return response.json()
+
+libraries = read("/")["libraries"]
+print("Libraries", libraries)
+for library in libraries:
+    symbols = read(f"/libraries/{library}")
+    if symbols:
+        symbol = symbols[0]
+        page = read(f"/libraries/{library}/{symbol}", page=0)
+        print(library, symbol, "version", page["version"], "total rows", page["total"])
+        print(pl.from_dicts(page["rows"], infer_schema_length=None).tail())
+        break
+else:
+    print("No data yet. You can create a scratch series below.")
+```
+
+This reads a preview of at most 1,000 rows. To read a specific series, use its library and symbol in the path and pass `version`, `start` or `end` as query parameters.
+
+### Optional write and read-back
+
+If you have write access, run this after the previous cell. It creates a new symbol in the `scratch` library and reads that exact version back. It leaves the new symbol in the database.
+
+```python
+from datetime import datetime, timezone
+from uuid import uuid4
+
+path = f"/libraries/scratch/test_{uuid4().hex}"
+response = requests.post(
+    base + path,
+    params={"mode": "create"},
+    json={"rows": [{"ts": datetime.now(timezone.utc).isoformat(), "price": 70.25}]},
+    headers={"Connection": "close"},
+    timeout=120,
+)
+response.raise_for_status()
+saved = response.json()
+print(read(path, version=saved["version"])["rows"])
+```
+
+On a **laptop**, use the [standalone notebook](ArcticDB.ipynb) with a signed-in Datatailr CLI session. The internal service name above only resolves inside the environment.
+
 ## Deploy in DEV
 
 Use Python 3.12 on a Datatailr workstation or a laptop with the Datatailr CLI configured for your installation. From the directory containing this README, run the following commands.
@@ -26,11 +82,11 @@ The script prints the DEV job names and storage prefix. Wait for both jobs to st
 
 Run `python deploy.py verify` for an independent workflow that checks both versions against the synthetic data. Input files and cloud credentials are unnecessary. To update just one component, use `python deploy.py service` or `python deploy.py explorer`. Reusing the same owner reuses the jobs and storage prefix.
 
-## Use the notebook or copy the client
+## Use the standalone notebook
 
 [ArcticDB.ipynb](ArcticDB.ipynb) can run by itself in another directory. It embeds the HTTP client. Run the collapsed client cell, choose the service in the next cell and run the remaining cells. The notebook lists available data and reads by default. Set `WRITE = True` to create new scratch, positions and P&L symbols. This also works against an empty store.
 
-For a workflow or Python project, copy just [arctic_client.py](arctic_service/arctic_client.py) alongside your code. Both the notebook and the copied file use Polars and Requests. Install them in the client environment.
+Install the notebook dependencies in the kernel environment.
 
 ```bash
 python -m pip install "polars>=1.30,<2" "requests>=2.32"
@@ -39,7 +95,7 @@ python -m pip install "polars>=1.30,<2" "requests>=2.32"
 In a Datatailr job, pass the service name or set `ARCTIC_SERVICE`. On a laptop, install `datatailr>=0.2.33` and log in to the installation with the CLI. Omitting the service name uses the Datatailr SDK to find the current user's deployment. Local development uses `ArcticClient(local=True)`.
 
 ```python
-from arctic_client import ArcticClient  # copied file
+# Run the embedded client cell in ArcticDB.ipynb first.
 
 db = ArcticClient(service="arcticdb-42")  # replace with the service name
 print(db.libraries())
@@ -47,7 +103,7 @@ prices = db.read_polars("market_demo", "NORTH", version=1, start="2025-02-01", e
 print(prices.tail())
 ```
 
-From the original template directory, import the same class with `from arctic_service.arctic_client import ArcticClient`. The notebook, client and Explorer communicate with the running service. Only the service needs access to ArcticDB and the storage gateway.
+The notebook includes the full client. For reuse in a separate Python project, the same class is available as an optional [single file](arctic_service/arctic_client.py). Only the service needs access to ArcticDB and the storage gateway.
 
 ### Write Polars data in chunks
 
@@ -112,13 +168,7 @@ The returned library, symbol and version identify the input for a downstream wor
 
 The [notebook](ArcticDB.ipynb) shows a Polars example with flat rows. For the pandas helpers in this template, use the following conventions. Give each strategy run its own symbol. Use a DataFrame with one timestamp per day and three list-of-dictionary columns named `starting_position`, `eod_orders` and `final_position`. Each leg needs `contract` and numeric `size`. Options add `strike` and `cp` (C or P). A leg can also carry `price`.
 
-```python
-from arctic_service.backtest import flatten_positions, restore_positions
-
-saved = db.write("positions", "run1", flatten_positions(days))
-replay = restore_positions(db.read("positions", "run1", version=saved["version"]))
-db.write("pnl", "run1", daily_pnl.assign(positions_version=saved["version"]))
-```
+The optional [pandas helpers](arctic_service/backtest.py) provide `flatten_positions(days)` and `restore_positions(rows)` for these columns. The standalone notebook uses Polars directly.
 
 The first pass writes ordered scalar rows, including a marker for empty days. The second pass can calculate P&L independently per day and record the version it used. The writes are independent. Read complete days by date range for reconstruction. A preview page may split a day. Numeric leg fields use float64.
 
