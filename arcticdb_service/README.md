@@ -1,6 +1,6 @@
 # ArcticDB on Datatailr
 
-Store pandas time series in Datatailr Blob and retrieve a previous version by number. A private service runs ArcticDB and a local S3 gateway. A read-only Explorer app, a Python client and a verification workflow use the same service.
+Store Polars and pandas time series in Datatailr Blob and retrieve a previous version by number. A private service runs ArcticDB and a local S3 gateway. A read-only Explorer app, a Python client and a verification workflow use the same service.
 
 ![ArcticDB Explorer showing 90 synthetic trading days and a table of daily prices](screenshot.png)
 
@@ -26,28 +26,46 @@ The script prints the DEV job names and storage prefix. Wait for both jobs to st
 
 Run `python deploy.py verify` for an independent workflow that checks both versions against the synthetic data. Input files and cloud credentials are unnecessary. To update just one component, use `python deploy.py service` or `python deploy.py explorer`. Reusing the same owner reuses the jobs and storage prefix.
 
-## Work with pandas
+## Use the notebook or copy the client
 
-Open [ArcticDB.ipynb](ArcticDB.ipynb) from this directory in Jupyter. Run it as the same user in DEV or use your existing HTTPS CLI session on a laptop. The notebook reads by default. Its optional write test creates a separate scratch symbol.
+[ArcticDB.ipynb](ArcticDB.ipynb) can run by itself in another directory. It embeds the HTTP client. Run the collapsed client cell, choose the service in the next cell and run the remaining cells. The notebook lists available data and reads by default. Set `WRITE = True` to create new scratch, positions and P&L symbols. This also works against an empty store.
+
+For a workflow or Python project, copy just [arctic_client.py](arctic_service/arctic_client.py) alongside your code. Both the notebook and the copied file use Polars and Requests. Install them in the client environment.
+
+```bash
+python -m pip install "polars>=1.30,<2" "requests>=2.32"
+```
+
+In a Datatailr job, pass the service name or set `ARCTIC_SERVICE`. On a laptop, install `datatailr>=0.2.33` and log in to the installation with the CLI. Omitting the service name uses the Datatailr SDK to find the current user's deployment. Local development uses `ArcticClient(local=True)`.
 
 ```python
-from arctic_demo.client import ArcticClient
+from arctic_client import ArcticClient  # copied file
 
-db = ArcticClient()
+db = ArcticClient(service="arcticdb-42")  # replace with the service name
 print(db.libraries())
-print(db.symbols("market_demo"))
-prices = db.read("market_demo", "NORTH", version=1, start="2025-02-01", end="2025-03-01")
-print(prices.attrs)
+prices = db.read_polars("market_demo", "NORTH", version=1, start="2025-02-01", end="2025-03-01")
 print(prices.tail())
 ```
 
-For your own data, use a timezone-aware DatetimeIndex in ascending order. The client converts it to UTC. Both range bounds are inclusive. Repeated timestamps within one batch are allowed. The first timestamp of an append must be later than the last stored timestamp.
+From the original template directory, import the same class with `from arctic_service.arctic_client import ArcticClient`. The notebook, client and Explorer communicate with the running service. Only the service needs access to ArcticDB and the storage gateway.
+
+### Write Polars data in chunks
+
+Use a sorted, timezone-aware `ts` column. Timestamps are stored in UTC. Date range bounds are inclusive. Choose a new symbol for this example.
 
 ```python
-first = db.write("research", "example", prices.iloc[:5])
-second = db.write("research", "example", prices.iloc[5:], mode="append")
-original = db.read("research", "example", version=first["version"])
+commits = db.write_polars("research", "example", prices, chunk_size=10)
+original = db.read_polars("research", "example", version=commits[0]["version"])
 ```
+
+The HTTP service accepts up to 50,000 rows per request for create, append and replace. Use smaller chunks when the byte size or request duration approaches an ingress limit. The client checks timestamp boundaries before sending data. It keeps all rows at a timestamp together and rejects a group larger than the chunk size.
+
+Only the first request uses the chosen mode. Each later request appends a new version. Each append must begin strictly after the last stored timestamp. **Multi-request writes are not atomic.** If a request fails, inspect the latest version and resume with the remaining rows using `mode="append"`. Use one writer per symbol during a chunked load.
+
+### Existing pandas scripts
+
+The optional pandas methods `db.read()`, `db.write()` and `db.write_partitions()` use a timezone-aware DatetimeIndex. Install pandas for those methods. A single pandas write uses one HTTP request.
+
 
 The default mode rejects existing symbols. Use `mode="replace"` only when you intend to write a new complete version. Keep the sample symbol unchanged for the verification workflow. Use letters, digits, underscores and hyphens in library and symbol names, starting with a letter or digit.
 
@@ -66,7 +84,7 @@ python deploy.py
 - A teammate selects the owner's service explicitly, for example `ArcticClient(service="arcticdb-42")`. Jobs can also set `ARCTIC_SERVICE`. The Explorer reads as its owner, so keep its access list aligned with the service.
 - The default prefix is the service name. A custom prefix must be 3–57 lowercase letters, digits or hyphens with alphanumeric ends. Changing it selects a different store. Reserve one unique prefix per deployment.
 - Datatailr builds in DEV. Promote the service and Explorer together from DEV to PRE and then PROD using the platform, and start each promoted job. At runtime the service appends `-dev`, `-pre` or `-prod` to its prefix. Each store starts independently. Promotions do not copy data. Check memberships and Blob permissions in each environment before granting access.
-- Set `ARCTIC_SEED=0` to start an empty DEV store. Only DEV seeds data. The verification workflow and the notebook's initial comparison require the sample.
+- Set `ARCTIC_SEED=0` to start an empty DEV store. Only DEV seeds data. The verification workflow checks the seeded series. The notebook can use any series or write its own data.
 
 ### Read production from a workstation
 
@@ -81,7 +99,7 @@ Before using production data, test the connection with a reader account and chec
 
 ## Parallel option calculations
 
-Run strike calculations independently, then pass the resulting DataFrames for one contract to one writer. The helper sorts by UTC timestamp, checks for conflicting keys and writes one version. Include any other columns needed to identify a quote, such as price type. Keep each commit within 50,000 rows. Split larger histories into disjoint time windows and keep all strikes for a timestamp together.
+Run strike calculations independently, then pass the resulting pandas DataFrames for one contract to one writer. The helper sorts by UTC timestamp, checks for conflicting keys and writes one version. Include any other columns needed to identify a quote, such as price type. Keep each commit within 50,000 rows. Split larger histories into disjoint time windows and keep all strikes for a timestamp together.
 
 ```python
 saved = db.write_partitions("options", "JAN", [low_strikes, high_strikes], keys=["strike", "cp"])
@@ -92,10 +110,10 @@ The returned library, symbol and version identify the input for a downstream wor
 
 ## Two-pass backtests
 
-The [notebook](ArcticDB.ipynb) includes a runnable example. Give each strategy run its own symbol. Use a DataFrame with one timestamp per day and three list-of-dictionary columns named `starting_position`, `eod_orders` and `final_position`. Each leg needs `contract` and numeric `size`. Options add `strike` and `cp` (C or P). A leg can also carry `price`.
+The [notebook](ArcticDB.ipynb) shows a Polars example with flat rows. For the pandas helpers in this template, use the following conventions. Give each strategy run its own symbol. Use a DataFrame with one timestamp per day and three list-of-dictionary columns named `starting_position`, `eod_orders` and `final_position`. Each leg needs `contract` and numeric `size`. Options add `strike` and `cp` (C or P). A leg can also carry `price`.
 
 ```python
-from arctic_demo.backtest import flatten_positions, restore_positions
+from arctic_service.backtest import flatten_positions, restore_positions
 
 saved = db.write("positions", "run1", flatten_positions(days))
 replay = restore_positions(db.read("positions", "run1", version=saved["version"]))
@@ -126,7 +144,7 @@ For a one-time cleanup, call `db.retain_live(apply=True, libraries=["quotes_live
 - The service runs a single writer. ArcticDB uses the S3 interface on a loopback socket in the same container. A separate Python process translates requests into Datatailr Blob operations. The gateway adapts the [Neon Postgres example](https://github.com/Datatailr/datatailr-examples/tree/main/neon_postgres/s3_gateway) and is included here so the template works on its own.
 - The gateway stores objects under `arcticdb-<user-id>-dev/` in the platform user-data bucket. Redeploying the service leaves the stored data in place. Keep this prefix exclusive to this service. Run only one writer per store.
 - Service access and Blob permissions are separate. Check the underlying Blob ACLs before using private data. Keep the unauthenticated S3 gateway on loopback. Only share the app with users who can read all of its data.
-- The API accepts up to 50,000 rows per write, subject to ingress limits. It exchanges scalar columns as JSON and reserves `ts` for UTC timestamps. Use the backtest helpers for supported lists of positions. Arbitrary objects and exact pandas dtype preservation are outside the example. The Explorer requests at most 1,000 rows per page using ArcticDB row ranges. From Python, use `db.read_page("market_demo", "NORTH", version=1, page=0)` for the newest page as JSON. For DataFrames, `db.read()` loads the selected interval in memory. Supply date bounds for large series.
+- The API accepts up to 50,000 rows per write, subject to ingress limits. It exchanges scalar columns as JSON and reserves `ts` for UTC timestamps. Use the backtest helpers for supported lists of positions. Arbitrary objects and exact pandas dtype preservation are outside the example. The Explorer requests at most 1,000 rows per page using ArcticDB row ranges. From Python, use `db.read_page("market_demo", "NORTH", version=1, page=0)` for the newest page as JSON. For DataFrames, `db.read_polars()` or `db.read()` loads the selected interval in memory. Supply date bounds for large series.
 - Stop the service and app from the Jobs page when finished. The verification workflow runs once on demand.
 
 ## Run locally
@@ -135,18 +153,18 @@ Use Python 3.12 on Linux or macOS. The gateway inherits a loopback socket from t
 
 ```bash
 python -m pip install -r requirements-dev.txt
-python -m arctic_demo.service
+python -m arctic_service.service
 ```
 
 In another terminal in the same directory and environment, start the Explorer.
 
 ```bash
-python -m uvicorn arctic_demo.explorer:app --host 127.0.0.1 --port 8111
+python -m uvicorn arctic_service.explorer:app --host 127.0.0.1 --port 8111
 ```
 
 Open [Explorer](http://127.0.0.1:8111/) or [the API documentation](http://127.0.0.1:8100/docs). Set `LOCAL = True` in the notebook or use `ArcticClient(local=True)`. Stop each local server with Ctrl+C. Restart the service to confirm that the data persists.
 
-Run `python -m pytest -q` from this directory to test the Explorer, gateway, access checks, versioned reads, paging, date bounds, append rules and recovery. Tests use temporary local storage and a simulated Datatailr Blob client.
+After editing the client, run `python tools/sync_notebook.py` to refresh the embedded copy. Run `python -m pytest -q` from this directory to test the Explorer, gateway, access checks, versioned reads, paging, date bounds, append rules and recovery. Tests use temporary local storage and a simulated Datatailr Blob client.
 
 
 ## Measure a synthetic workload

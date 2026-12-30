@@ -4,9 +4,9 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from arctic_demo.retention import retain_live
-from arctic_demo.service import make_app, storage
-from arctic_demo.settings import live_libraries
+from arctic_service.retention import retain_live
+from arctic_service.service import make_app, storage
+from arctic_service.settings import live_libraries
 
 
 def test_seven_day_boundary_and_restart(tmp_path, monkeypatch):

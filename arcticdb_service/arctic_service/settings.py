@@ -3,13 +3,7 @@
 import os
 import re
 
-ENVIRONMENTS = ("dev", "pre", "prod")
-
-
-def instance_name():
-    from datatailr import User
-
-    return f"arcticdb-{User.signed_user().user_id}"
+from arctic_service.arctic_client import ENVIRONMENTS
 
 
 def storage_bucket(prefix, environment):

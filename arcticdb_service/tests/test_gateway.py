@@ -7,8 +7,8 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from arctic_demo.gateway.app import create_app
-from arctic_demo.gateway.backends import (
+from arctic_service.gateway.app import create_app
+from arctic_service.gateway.backends import (
     DatatailrBlobBackend,
     LocalDirBackend,
     NotFound,

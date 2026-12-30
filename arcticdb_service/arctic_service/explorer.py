@@ -7,7 +7,7 @@ import requests
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse
 
-from arctic_demo.client import ArcticClient
+from arctic_service.arctic_client import ArcticClient
 
 app = FastAPI(title="ArcticDB Explorer")
 

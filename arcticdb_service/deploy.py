@@ -3,9 +3,11 @@
 import argparse
 import os
 
-from arctic_demo.settings import deployment_acl, instance_name, live_libraries, storage_bucket
+from arctic_service.arctic_client import instance_name
+from arctic_service.settings import deployment_acl, live_libraries, storage_bucket
 
-CLIENT = ["numpy==2.2.6", "pandas==2.3.3", "requests>=2.32"]
+CLIENT = ["requests>=2.32"]
+POLARS = "polars>=1.30,<2"
 WEB = ["fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
 
 
@@ -18,7 +20,7 @@ def deploy(target):
     readers = os.getenv("ARCTIC_READ_GROUP", "").strip()
     writers = os.getenv("ARCTIC_WRITE_GROUP", "").strip()
     if target in ("all", "service"):
-        from arctic_demo.service import main
+        from arctic_service.service import main
 
         prefix = os.environ.get("ARCTIC_PREFIX", name)
         print(f"Deploying {name} in DEV with Blob prefix {storage_bucket(prefix, 'dev')}/ ...", flush=True)
@@ -27,7 +29,9 @@ def deploy(target):
             entrypoint=main,
             python_version="3.12",
             resources=Resources(cpu=0.5, memory="2g"),
-            python_requirements=WEB + CLIENT + ["arcticdb==7.4.0", "pydantic>=2,<3"],
+            python_requirements=WEB
+            + CLIENT
+            + [POLARS, "arcticdb==7.4.0", "pyarrow", "pandas==2.3.3", "numpy==2.2.6", "pydantic>=2,<3"],
             acl=deployment_acl(owner, readers, writers),
             env_vars={
                 "ARCTIC_OWNER": owner.name,
@@ -43,7 +47,7 @@ def deploy(target):
             raise SystemExit(f"Service deployment failed: {result}")
 
     if target in ("all", "explorer"):
-        from arctic_demo import explorer
+        from arctic_service import explorer
 
         title = f"ArcticDB Explorer {owner.user_id}"
         print(f"Deploying {title} in DEV ...", flush=True)
@@ -64,7 +68,7 @@ def deploy(target):
         print(f"Once the jobs start, open {title} in the ArcticDB section of the app launcher.")
 
     if target in ("verify", "retention"):
-        from arctic_demo.check import expire_live, verify_versions
+        from arctic_service.check import expire_live, verify_versions
 
         scheduled = target == "retention"
         if scheduled and not live_libraries():
@@ -73,7 +77,7 @@ def deploy(target):
             name=f"{name}-{target}",
             schedule=Schedule(cron_expression="0 0 * * *", timezone="UTC") if scheduled else None,
             python_version="3.12",
-            python_requirements=CLIENT,
+            python_requirements=CLIENT if scheduled else CLIENT + [POLARS],
             resources=Resources(cpu=0.25, memory="768m"),
             env_vars={"ARCTIC_SERVICE": name, "ARCTIC_LIVE_LIBRARIES": ",".join(live_libraries())},
         )

@@ -8,8 +8,8 @@ from uuid import uuid4
 import numpy as np
 import pandas as pd
 
-from arctic_demo.backtest import SECTIONS, flatten_positions, restore_positions
-from arctic_demo.client import ArcticClient
+from arctic_service.arctic_client import ArcticClient
+from arctic_service.backtest import SECTIONS, flatten_positions, restore_positions
 
 
 def strikes(start):

@@ -13,15 +13,15 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Req
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from arctic_demo import sample
-from arctic_demo.settings import has_access, live_libraries, storage_bucket
+from arctic_service.arctic_client import MAX_WRITE_ROWS
+from arctic_service.settings import has_access, live_libraries, storage_bucket
 
 PAGE_SIZE = 1000
 Name = Annotated[str, Path(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$")]
 
 
 class Batch(BaseModel):
-    rows: list[dict[str, str | float | int | bool | None]] = Field(min_length=1, max_length=50000)
+    rows: list[dict[str, str | float | int | bool | None]] = Field(min_length=1, max_length=MAX_WRITE_ROWS)
 
 
 class RetentionRequest(BaseModel):
@@ -31,6 +31,7 @@ class RetentionRequest(BaseModel):
 
 def make_app(db, owner, gateway):
     import pandas as pd
+    import polars as pl
     from arcticdb.exceptions import (
         ArcticDbNotYetImplemented,
         NoDataFoundException,
@@ -105,7 +106,9 @@ def make_app(db, owner, gateway):
             raise HTTPException(422, "Invalid ISO date range") from exc
         try:
             if page is None:
-                item = lib.read(symbol, as_of=version, date_range=bounds if start or end else None)
+                item = lib.read(
+                    symbol, as_of=version, date_range=bounds if start or end else None, output_format="polars"
+                )
                 total = len(item.data)
             else:
                 if start or end:
@@ -116,11 +119,12 @@ def make_app(db, owner, gateway):
                 stop = total - page * PAGE_SIZE
                 if stop <= 0:
                     raise HTTPException(404, "Unknown page")
-                item = lib.read(symbol, as_of=selected, row_range=(max(0, stop - PAGE_SIZE), stop))
+                item = lib.read(
+                    symbol, as_of=selected, row_range=(max(0, stop - PAGE_SIZE), stop), output_format="polars"
+                )
         except (NoDataFoundException, NoSuchVersionException) as exc:
             raise HTTPException(404, "Unknown symbol or version") from exc
-        frame = item.data.reset_index()
-        frame["ts"] = frame["ts"].map(lambda value: value.isoformat())
+        frame = item.data.with_columns(pl.col("ts").dt.strftime("%+")).fill_nan(None)
         return {
             "version": item.version,
             "versions": (
@@ -131,7 +135,7 @@ def make_app(db, owner, gateway):
             "total": total,
             "page_size": PAGE_SIZE if page is not None else None,
             "columns": list(frame.columns),
-            "rows": frame.astype(object).where(frame.notna(), None).to_dict("records"),
+            "rows": frame.to_dicts(),
         }
 
     @routes.post("/libraries/{library}/{symbol}")
@@ -139,17 +143,18 @@ def make_app(db, owner, gateway):
         library: Name, symbol: Name, batch: Batch, mode: Literal["create", "append", "replace"] = "create"
     ):
         """Create a symbol, append strictly newer rows or write a new full version."""
-        frame = pd.DataFrame(batch.rows)
-        if len(frame.columns) < 2 or "ts" not in frame or not all(isinstance(t, str) for t in frame.ts):
+        if not all(isinstance(row.get("ts"), str) and len(row) > 1 for row in batch.rows):
             raise HTTPException(422, "Include ts and at least one value per row")
         try:
-            frame["ts"] = pd.to_datetime(frame.ts, utc=True, format="ISO8601")
-        except ValueError as exc:
-            raise HTTPException(422, "Invalid timestamps") from exc
-        frame = frame.set_index("ts")
-        if frame.index.hasnans or not frame.index.is_monotonic_increasing:
+            frame = pl.from_dicts(batch.rows, infer_schema_length=None)
+            # ArcticDB indexes the first column. Preserve ns precision across JSON round trips.
+            times = frame["ts"].str.to_datetime(format="%+", time_unit="ns", time_zone="UTC")
+            frame = frame.select(times, pl.exclude("ts"))
+        except pl.exceptions.PolarsError as exc:
+            raise HTTPException(422, "Use ISO timestamps with an offset and consistent column types") from exc
+        if not times.is_sorted():
             raise HTTPException(422, "Rows must be ordered by timestamp")
-        if frame.isin([float("inf"), float("-inf")]).any().any():
+        if any(series.is_infinite().any() for series in frame if series.dtype.is_float()):
             raise HTTPException(422, "Infinite values are unsupported")
         with writer:
             if library in live and mode == "replace":
@@ -161,17 +166,18 @@ def make_app(db, owner, gateway):
             if mode == "append":
                 if not present:
                     raise HTTPException(404, "Unknown symbol")
-                if frame.index[0] <= lib.tail(symbol, 1).data.index[-1]:
+                if times.cast(pl.Int64)[0] <= lib.get_description(symbol).date_range[1].value:
                     raise HTTPException(409, "Append overlaps existing data")
             try:
-                result = lib.append(symbol, frame) if mode == "append" else lib.write(symbol, frame)
+                save = lib.append if mode == "append" else lib.write
+                result = save(symbol, frame, index_column=True)
             except (SchemaException, ArcticDbNotYetImplemented) as exc:
                 raise HTTPException(422, "Unsupported column type or incompatible schema") from exc
         return {"library": library, "symbol": symbol, "version": result.version, "rows_written": len(frame)}
 
     @routes.post("/retention")
     def retention(policy: RetentionRequest, caller: Annotated[str | None, Depends(authorize)]):
-        from arctic_demo.retention import retain_live
+        from arctic_service.retention import retain_live
 
         if caller != owner:
             raise HTTPException(403, "Only the owner can manage retention")
@@ -201,7 +207,7 @@ def storage(bucket, local_dir=None, *, seed=True):
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "arctic_demo.gateway.app:gateway_app",
+                "arctic_service.gateway.app:gateway_app",
                 "--factory",
                 "--fd",
                 str(fd),
@@ -217,10 +223,12 @@ def storage(bucket, local_dir=None, *, seed=True):
         uri = f"s3://127.0.0.1:{bucket}?port={port}&region=us-east-1&access=local&secret=local&use_virtual_addressing=false"
         db = arcticdb.Arctic(uri)
         if seed and not db.list_libraries():
+            from arctic_service import sample
+
             demo = db.create_library(sample.LIBRARY)
             frame = sample.prices()
-            demo.write(sample.SYMBOL, frame.iloc[: sample.SPLIT])
-            demo.append(sample.SYMBOL, frame.iloc[sample.SPLIT :])
+            demo.write(sample.SYMBOL, frame[: sample.SPLIT], index_column=True)
+            demo.append(sample.SYMBOL, frame[sample.SPLIT :], index_column=True)
         yield db, gateway
     finally:
         gateway.terminate()
